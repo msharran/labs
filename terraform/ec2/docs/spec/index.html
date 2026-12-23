@@ -105,7 +105,7 @@
             <div class="node"><strong>Multiple environments</strong></div>
           </div>
         </div>
-        <figcaption>Both are deployment dimensions. The PRD does not specify a deployment topology.</figcaption>
+        <figcaption>Both are deployment dimensions. The PRD does not specify a deployment topology. <a href="deployment.html">Compare deployment and state boundaries →</a></figcaption>
       </figure>
     </section>
 
@@ -158,7 +158,7 @@
     <section id="decisions" class="review" aria-labelledby="decisions-title">
       <div class="section-head"><span class="label">05</span><h2 id="decisions-title">Open decisions for review</h2></div>
       <ul class="questions">
-        <li><a href="#deployment">Deployment:</a> How do callers select regions and environments? How is Terraform state split and stored?</li>
+        <li><a href="deployment.html#decision">Deployment:</a> How do callers select regions and environments? How is Terraform state split and stored?</li>
         <li><a href="#instance">Instance:</a> How will guest mounts work? Where do security groups attach? What metrics level and SSM operations are required?</li>
         <li><a href="#selection">Selection:</a> Where does architecture come from? Which Amazon-managed AMI is the default? What counts as unavailable, and what happens if no compatible choice remains?</li>
         <li><a href="#evaluation">Evaluation:</a> Which module boundaries, naming conventions, and iteration patterns will the spec require?</li>

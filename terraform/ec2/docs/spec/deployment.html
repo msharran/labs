@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deployment options · EC2 Terraform template</title>
+  <style>
+    :root { color-scheme: light; --paper: #f8f6ef; --ink: #182e2c; --muted: #52625c; --line: #aebdb1; --accent: #155d4b; --wash: #e5efe5; --note: #f3e8d3; --mono: "SF Mono", Menlo, monospace; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.45 "Avenir Next", Avenir, sans-serif; }
+    main { width: min(73rem, calc(100% - 2.5rem)); margin: auto auto 3rem; }
+    header { border-top: .35rem solid var(--accent); padding: 1.5rem 0; }
+    h1, h2, h3 { font-family: Georgia, serif; font-weight: normal; line-height: 1.08; margin: 0; }
+    h1 { margin: .65rem 0; font-size: clamp(2.35rem, 6vw, 4.65rem); letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.55rem, 3.5vw, 2.35rem); margin-bottom: .65rem; letter-spacing: -.035em; }
+    h3 { font-size: 1.35rem; }
+    p { margin: 0; }
+    a { color: var(--accent); text-underline-offset: .19em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    code { font: .83em var(--mono); overflow-wrap: anywhere; }
+    .eyebrow, .count, .region, .tier, nav { font: .75rem/1.45 var(--mono); }
+    .eyebrow, .count { text-transform: uppercase; letter-spacing: .07em; color: var(--accent); }
+    .summary { max-width: 62ch; }
+    nav { display: flex; gap: .5rem 1.25rem; flex-wrap: wrap; padding: .65rem 0; border-block: 1px solid var(--line); }
+    section { margin: 1.5rem 0; }
+    .band { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: .55rem; align-items: center; background: var(--wash); border: 1px solid var(--line); padding: .7rem; }
+    .node { background: var(--paper); border: 1px solid var(--line); padding: .45rem .55rem; }
+    .node strong, .node small { display: block; }
+    .start { background: var(--accent); border-color: var(--accent); color: white; }
+    .arrow { color: var(--accent); justify-self: center; }
+    .comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+    .option { border: 1px solid var(--line); padding: .75rem; }
+    .count { margin: .3rem 0 .65rem; }
+    .matrix { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; margin-bottom: .65rem; }
+    .region { color: var(--muted); text-align: center; }
+    .wide { grid-column: span 2; }
+    .tier { grid-column: 1 / -1; padding-top: .2rem; }
+    .state { display: flex; gap: .2rem; border: 1px solid var(--accent); background: var(--wash); border-radius: .23rem; padding: .22rem; }
+    .state.all { grid-column: 1 / -1; }
+    .state span { flex: 1 1 0; text-align: center; white-space: nowrap; font-size: .8rem; }
+    .state span + span { border-left: 1px solid var(--line); }
+    .example, .hint { color: var(--muted); font-size: .88rem; }
+    .hint { margin: .4rem 0 .7rem; }
+    .example { margin-top: .45rem; }
+    .trade { font-size: .93rem; }
+    .note { background: var(--note); padding: .6rem .75rem; margin-top: .65rem; font-size: .9rem; }
+    .paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .path { border: 1px solid var(--line); padding: .75rem; min-width: 0; }
+    .path p { margin-top: .4rem; font-size: .93rem; }
+    .tree { margin: .45rem 0 0; }
+    .tree div { border-left: 1px solid var(--accent); padding: .1rem .55rem; }
+    .tree div + div { margin-left: .7rem; }
+    .decision { border-block: 1px solid var(--line); padding: .9rem 0; }
+    .decision ol, .references ul { margin: 0; padding-left: 1.3rem; }
+    .references { color: var(--muted); font-size: .88rem; }
+    .references li { margin: .2rem 0; }
+    @media (max-width: 800px) { .comparison { grid-template-columns: 1fr; } }
+    @media (max-width: 540px) {
+      main { width: calc(100% - 1.25rem); }
+      .band, .paths { grid-template-columns: 1fr; }
+      .band .arrow { transform: rotate(90deg); }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="eyebrow" href="index.html#deployment">← EC2 spec / deployment</a>
+    <h1>Where does one deployment end?</h1>
+    <p class="summary">Reuse one EC2 module. Split state where ownership, access, or release schedules differ. No single split fits every team.</p>
+  </header>
+  <nav aria-label="Deployment options sections">
+    <a href="#boundaries">State boundaries</a><a href="#layout">Repository and runs</a><a href="#decision">Decision</a><a href="#sources">References</a>
+  </nav>
+
+  <section id="boundaries" aria-labelledby="boundary-title">
+    <h2 id="boundary-title">Same infrastructure, three state boundaries</h2>
+    <div class="band" aria-label="Reusable module called by root configurations, each deployment having its own state and run">
+      <div class="node start"><strong>Reusable EC2 module</strong><small>Defines the resources</small></div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div class="node"><strong>Root configuration</strong><small>Calls the module with target inputs</small></div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div class="node"><strong>Deployment</strong><small>One state and a plan/apply for that state</small></div>
+    </div>
+    <p class="hint">Illustration: stage and prod each have two VPCs in Singapore (<code>ap-southeast-1</code>) and one in Sydney (<code>ap-southeast-2</code>). Each outlined green box is one state.</p>
+    <div class="comparison">
+      <article class="option">
+        <h3>A · Per environment</h3>
+        <p class="count">2 states · both regions share a run</p>
+        <div class="matrix" role="group" aria-label="One state per environment contains all three VPCs across both regions">
+          <div class="region wide">Singapore</div><div class="region">Sydney</div>
+          <div class="tier">STAGE</div><div class="state all"><span>VPC A</span><span>VPC B</span><span>VPC C</span></div>
+          <div class="tier">PROD</div><div class="state all"><span>VPC A</span><span>VPC B</span><span>VPC C</span></div>
+        </div>
+        <p class="trade"><strong>Use when:</strong> one team releases both regions together. <strong>Cost:</strong> one plan, apply, and state lock span both regions.</p>
+        <p class="example">Example ID: <code>stage</code></p>
+      </article>
+      <article class="option">
+        <h3>B · Per environment + region</h3>
+        <p class="count">4 states · VPCs in a region share a run</p>
+        <div class="matrix" role="group" aria-label="Two states per environment, one for the two Singapore VPCs and one for the Sydney VPC">
+          <div class="region wide">Singapore</div><div class="region">Sydney</div>
+          <div class="tier">STAGE</div><div class="state wide"><span>VPC A</span><span>VPC B</span></div><div class="state"><span>VPC C</span></div>
+          <div class="tier">PROD</div><div class="state wide"><span>VPC A</span><span>VPC B</span></div><div class="state"><span>VPC C</span></div>
+        </div>
+        <p class="trade"><strong>Use when:</strong> regions roll out independently but their VPCs move together. <strong>Cost:</strong> VPC changes within a region share a state.</p>
+        <p class="example">Example IDs: <code>stage-aps1</code>, <code>stage-aps2</code></p>
+      </article>
+      <article class="option">
+        <h3>C · Per environment + region + VPC</h3>
+        <p class="count">6 states · each VPC has its own run</p>
+        <div class="matrix" role="group" aria-label="Three states per environment, one per VPC">
+          <div class="region wide">Singapore</div><div class="region">Sydney</div>
+          <div class="tier">STAGE</div><div class="state"><span>VPC A</span></div><div class="state"><span>VPC B</span></div><div class="state"><span>VPC C</span></div>
+          <div class="tier">PROD</div><div class="state"><span>VPC A</span></div><div class="state"><span>VPC B</span></div><div class="state"><span>VPC C</span></div>
+        </div>
+        <p class="trade"><strong>Use when:</strong> VPCs need independent rollout or ownership. <strong>Cost:</strong> more state entries and rollouts to coordinate.</p>
+        <p class="example">Example IDs: <code>stage-aps1-vpca</code>, <code>stage-aps1-vpcb</code></p>
+      </article>
+    </div>
+    <p class="note"><strong>Naming is separate from state.</strong> In C, <code>stage-aps1</code> can be shorthand for the default VPC and <code>stage-aps1-vpcfoo</code> for another. Both still identify individual VPC deployments.</p>
+    <p class="note"><strong>Two other boundaries:</strong> AWS recommends separate accounts for prod and non-prod. Separate state limits the scope of a run; AWS accounts and IAM govern access. Network and compute can also have separate states, regardless of the option above.</p>
+  </section>
+
+  <section id="layout" aria-labelledby="layout-title">
+    <h2 id="layout-title">Two ways to lay out the same runs</h2>
+    <div class="paths">
+      <article class="path">
+        <h3>Thin root per deployment</h3>
+        <div class="tree"><div><code>modules/ec2/</code> · shared</div><div><code>live/stage/ap-southeast-1/vpca/</code> · root + state config</div><div><code>live/stage/ap-southeast-1/vpcb/</code> · root + state config</div></div>
+        <p>Easy to see what owns each state. Repeats some root configuration.</p>
+      </article>
+      <article class="path">
+        <h3>Shared root + target configuration</h3>
+        <div class="tree"><div><code>roots/ec2/</code> · shared root calls <code>modules/ec2/</code></div><div><code>stage-aps1-vpca</code> · target inputs + unique state</div><div><code>stage-aps1-vpcb</code> · target inputs + unique state</div></div>
+        <p>Less root duplication. CI or HCP Terraform must select the correct inputs, state, and credentials together.</p>
+      </article>
+    </div>
+    <p class="note"><strong>State examples:</strong> Use a distinct S3 state key per deployment with locking and versioning, or an HCP Terraform workspace per deployment. Different input files do not split state. Terraform CLI workspaces alone do not isolate access.</p>
+    <p class="hint">Multi-region root: if module calls need different AWS provider configurations, wire them explicitly. A single module <code>for_each</code> cannot select a different provider alias for each instance.</p>
+  </section>
+
+  <section id="decision" class="decision" aria-labelledby="decision-title">
+    <h2 id="decision-title">Decision for this spec · open</h2>
+    <ol>
+      <li>Which must be independently deployable: each environment, each region, or each VPC?</li>
+      <li>Which target identifiers and AWS account boundaries should the spec use?</li>
+      <li>Should each target have a thin root or share a root? Where should state live?</li>
+    </ol>
+  </section>
+
+  <section id="sources" class="references" aria-labelledby="source-title">
+    <h2 id="source-title">Public guidance</h2>
+    <ul>
+      <li>HashiCorp: <a href="https://developer.hashicorp.com/terraform/language/style">Terraform style guide: modules, state, environments</a> · <a href="https://developer.hashicorp.com/terraform/language/modules/develop/providers">Provider configurations in modules</a></li>
+      <li>HashiCorp: <a href="https://developer.hashicorp.com/terraform/language/backend/s3">S3 backend</a> · <a href="https://developer.hashicorp.com/terraform/cloud-docs/workspaces">HCP Terraform workspaces</a> · <a href="https://developer.hashicorp.com/terraform/language/state/workspaces">CLI workspace limits</a></li>
+      <li>AWS: <a href="https://docs.aws.amazon.com/whitepapers/latest/organizing-your-aws-environment/design-principles-for-your-multi-account-strategy.html">Multi-account design principles</a></li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
