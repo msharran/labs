@@ -1,0 +1,10 @@
+docs/assignment.pdf
+.work/
+/deploy/base/backend.s3.hcl
+!/deploy/base/.terraform.lock.hcl
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+__pycache__/

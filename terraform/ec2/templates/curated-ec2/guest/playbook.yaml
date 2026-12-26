@@ -1,0 +1,135 @@
+---
+- name: Reconcile CuratedEc2 guest
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    guest_mount_options: defaults,nofail,x-systemd.device-timeout=10s
+    guest_uuid_pattern: '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z'
+    guest_nvme_columns: NAME,PATH,MAJ:MIN,TYPE,MODEL,SERIAL,SIZE,RO
+  tasks:
+    - name: Read guest OS facts
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', distribution]
+
+    - name: Require AL2023
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Amazon'
+          - ansible_facts.distribution_major_version == '2023'
+        fail_msg: UNSUPPORTED_OS
+
+    - name: Initialize reconciliation state
+      ansible.builtin.set_fact:
+        guest_failed: false
+        guest_mounts: []
+        guest_confirmed_paths: ['/']
+        guest_scan_budget: 53687091200
+        guest_scan_deadline: "{{ (now(utc=true, fmt='%s') | int) + 900 }}"
+
+    - name: Load only this guest's manifest
+      block:
+        - name: Get IMDSv2 token
+          ansible.builtin.uri:
+            url: http://169.254.169.254/latest/api/token
+            method: PUT
+            headers:
+              X-aws-ec2-metadata-token-ttl-seconds: '60'
+            use_proxy: false
+            use_netrc: false
+            follow_redirects: none
+            timeout: 5
+            return_content: true
+          register: guest_token
+          no_log: true
+
+        - name: Get instance identity through IMDSv2
+          ansible.builtin.uri:
+            url: http://169.254.169.254/latest/dynamic/instance-identity/document
+            headers:
+              X-aws-ec2-metadata-token: "{{ guest_token.content }}"
+            use_proxy: false
+            use_netrc: false
+            follow_redirects: none
+            timeout: 5
+            return_content: true
+          register: guest_identity_response
+          no_log: true
+
+        - name: Validate instance identity
+          vars:
+            identity: "{{ guest_identity_response.content | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - identity.instanceId is match('^i-(?:[0-9a-f]{8}|[0-9a-f]{17})\Z')
+              - identity.region is match('^[a-z0-9-]+\Z')
+
+        - name: Get instance manifest with instance profile credentials
+          vars:
+            identity: "{{ guest_identity_response.content | from_json }}"
+          ansible.builtin.command:
+            argv:
+              - env
+              - -i
+              - PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+              - HOME=/var/empty
+              - AWS_CONFIG_FILE=/dev/null
+              - AWS_SHARED_CREDENTIALS_FILE=/dev/null
+              - AWS_MAX_ATTEMPTS=2
+              - timeout
+              - '25'
+              - aws
+              - ssm
+              - get-parameter
+              - --region
+              - "{{ identity.region }}"
+              - --name
+              - "{{ guest_manifest_prefix }}/{{ identity.instanceId }}"
+              - --query
+              - Parameter.Value
+              - --output
+              - json
+              - --no-cli-pager
+          register: guest_parameter
+          changed_when: false
+
+        - name: Validate manifest before any disk changes
+          vars:
+            guest_expected_instance: "{{ (guest_identity_response.content | from_json).instanceId }}"
+            guest_manifest: "{{ guest_parameter.stdout | from_json | from_json }}"
+          ansible.builtin.import_tasks: tasks/manifest.yaml
+      rescue:
+        - name: Report manifest failure and continue to root metrics
+          ansible.builtin.debug:
+            msg: "MANIFEST_FAILED {{ ansible_failed_task.name }}"
+
+        - name: Remember manifest failure
+          ansible.builtin.set_fact:
+            guest_mounts: []
+            guest_failed: true
+
+    - name: Reconcile each managed disk separately
+      ansible.builtin.include_tasks: tasks/mount.yaml
+      loop: "{{ guest_mounts }}"
+      loop_control:
+        loop_var: guest_disk
+        label: "{{ guest_disk.volume_id }} {{ guest_disk.mount_path }}"
+
+    - name: Configure metrics even after a manifest or mount failure
+      block:
+        - name: Reconcile CloudWatch Agent
+          ansible.builtin.import_tasks: tasks/metrics.yaml
+      rescue:
+        - name: Report metrics failure
+          ansible.builtin.debug:
+            msg: "METRICS_FAILED {{ ansible_failed_task.name }}"
+
+        - name: Remember metrics failure
+          ansible.builtin.set_fact:
+            guest_failed: true
+
+    - name: Fail the SSM run if any reconciliation failed
+      ansible.builtin.assert:
+        that: not guest_failed
+        fail_msg: Guest reconciliation failed; see MANIFEST_FAILED, MOUNT_FAILED or METRICS_FAILED above.

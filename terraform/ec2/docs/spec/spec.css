@@ -1,0 +1,72 @@
+:root {
+  color-scheme: light;
+  --paper: #f5f2e9;
+  --panel: #fcfaf4;
+  --ink: #142742;
+  --muted: #49586a;
+  --line: #b1b9bd;
+  --accent: #164d83;
+  --wash: #e4ebef;
+  --note: #f3e4be;
+  --note-ink: #5e4011;
+  --mono: "SF Mono", Menlo, Consolas, monospace;
+  --display: Baskerville, "Iowan Old Style", Georgia, serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.48 "Avenir Next", Avenir, sans-serif; }
+main { width: min(73rem, calc(100% - 3rem)); margin: 0 auto 3rem; }
+header { border-top: .42rem solid var(--ink); padding: 1.45rem 0 1rem; }
+header p { max-width: 65ch; color: var(--muted); }
+h1, h2, h3 { margin: 0; font-family: var(--display); font-weight: 600; line-height: 1.03; }
+h1 { margin: .5rem 0 .6rem; font-size: clamp(2.75rem, 6vw, 5rem); letter-spacing: -.055em; }
+h2 { margin-bottom: .6rem; font-size: clamp(1.7rem, 3.7vw, 2.65rem); letter-spacing: -.04em; }
+h3 { margin: .8rem 0 .35rem; font-size: 1.28rem; }
+p { margin: .4rem 0; }
+a { color: var(--accent); text-underline-offset: .2em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+code, kbd, samp { font: .85em var(--mono); overflow-wrap: anywhere; }
+.eyebrow, .label, .stamp { font: .75rem/1.5 var(--mono); text-transform: uppercase; letter-spacing: .09em; color: var(--accent); }
+.stamp { display: inline-block; padding: .18rem .5rem; background: var(--note); color: var(--note-ink); }
+nav { display: flex; flex-wrap: wrap; gap: .55rem 1.3rem; padding: .62rem 0; border-block: 1px solid var(--line); font: .77rem/1.5 var(--mono); }
+section { margin: 1.65rem 0; scroll-margin-top: .8rem; }
+figure { margin: .65rem 0; }
+figcaption { margin: .35rem 0; color: var(--muted); font-size: .87rem; }
+.diagram { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; padding: .72rem; background: var(--wash); border: 1px solid var(--line); }
+.diagram .node { flex: 1 1 9rem; }
+.node { min-width: 0; padding: .55rem .66rem; background: var(--panel); border: 1px solid var(--line); }
+.node strong, .node small { display: block; }
+.node small { font-size: .84rem; color: var(--muted); }
+.node strong + small { margin-top: .15rem; }
+.node.start, .node.root { color: white; border-color: var(--ink); background: var(--ink); }
+.node.start small, .node.root small { color: #dfe7ef; }
+.arrow { display: grid; place-items: center; min-width: .95rem; color: var(--accent); }
+.note { margin: .65rem 0; padding: .62rem .75rem; border-left: 3px solid #a16e20; background: var(--note); color: var(--note-ink); }
+.hint, .muted, .summary { color: var(--muted); }
+pre { margin: .55rem 0; padding: .75rem; overflow: auto; background: var(--wash); border: 1px solid var(--line); font: .83rem/1.53 var(--mono); }
+pre code { font: inherit; overflow-wrap: normal; }
+ul, ol { margin: .45rem 0; padding-left: 1.25rem; }
+li + li { margin-top: .25rem; }
+dl { margin: .55rem 0; }
+dt { font-weight: 700; }
+dd { margin: 0 0 .45rem 1rem; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; margin: .5rem 0; font-size: .92rem; }
+caption { text-align: left; color: var(--muted); padding-bottom: .35rem; }
+th, td { padding: .46rem .55rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { background: var(--wash); }
+.pair, .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.pair > *, .cards > * { min-width: 0; }
+.cards h3 { margin-top: 0; }
+details { margin: .7rem 0; padding: .5rem .7rem; border: 1px solid var(--line); background: var(--panel); }
+summary { color: var(--accent); font-weight: 700; cursor: pointer; }
+.references { margin-top: 1.4rem; padding-top: .65rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .86rem; }
+@media (max-width: 760px) {
+  .diagram { flex-direction: column; }
+  .diagram .node { flex: none; }
+  .diagram .arrow { transform: rotate(90deg); }
+}
+@media (max-width: 620px) {
+  main { width: calc(100% - 1.5rem); }
+  .pair, .cards { grid-template-columns: minmax(0, 1fr); }
+  th, td { padding: .39rem .33rem; }
+}

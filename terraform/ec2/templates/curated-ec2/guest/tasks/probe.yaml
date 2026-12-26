@@ -1,0 +1,21 @@
+---
+- name: Probe filesystem signatures without writing
+  ansible.builtin.command:
+    argv: [timeout, '15', blkid, -p, -o, export, '--', '{{ guest_device.path }}']
+  register: guest_probe
+  changed_when: false
+  failed_when: guest_probe.rc not in [0, 2] or (guest_probe.rc == 2 and (guest_probe.stdout != '' or guest_probe.stderr != ''))
+
+- name: Read filesystem identifiers
+  ansible.builtin.set_fact:
+    guest_fs_uuid: "{{ guest_probe.stdout | regex_findall('(?m)^UUID=(.*)$') | first | default('') }}"
+    guest_fs_label: "{{ guest_probe.stdout | regex_findall('(?m)^LABEL=(.*)$') | first | default('') }}"
+
+- name: Require either an unrecognized disk or a compatible whole-disk ext4 filesystem
+  ansible.builtin.assert:
+    that:
+      - guest_probe.rc == 2 or 'TYPE=ext4' in guest_probe.stdout_lines
+      - guest_probe.rc == 2 or not (guest_probe.stdout is search('(?m)^PTTYPE='))
+      - guest_probe.rc == 2 or guest_fs_uuid is match(guest_uuid_pattern)
+      - guest_probe.rc != 2 or guest_active_mounts | length == 0
+    fail_msg: Expected an unmounted disk without signatures or whole-disk ext4.

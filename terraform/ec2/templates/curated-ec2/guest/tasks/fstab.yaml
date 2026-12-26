@@ -1,0 +1,75 @@
+---
+- name: Inspect fstab without following symlinks
+  ansible.builtin.stat:
+    path: /etc/fstab
+    get_attributes: false
+    get_checksum: false
+    get_mime: false
+  register: guest_fstab_stat
+
+- name: Require a regular fstab
+  ansible.builtin.assert:
+    that:
+      - guest_fstab_stat.stat.isreg | default(false)
+      - guest_fstab_stat.stat.uid == 0
+      - guest_fstab_stat.stat.mode is match('^[0-7]*[0145][0145]$')
+
+- name: Read fstab to detect malformed entries omitted by libmount
+  ansible.builtin.slurp:
+    src: /etc/fstab
+  register: guest_fstab_raw
+
+- name: Count non-comment fstab rows
+  ansible.builtin.set_fact:
+    guest_fstab_rows: "{{ (guest_fstab_raw.content | b64decode).splitlines() | reject('match', '^\\s*(?:#|$)') | list }}"
+
+- name: Parse fstab with libmount
+  ansible.builtin.command:
+    argv: [findmnt, --fstab, --list, --json, --output, 'SOURCE,TARGET,FSTYPE,OPTIONS,FREQ,PASSNO']
+  register: guest_fstab_table
+  changed_when: false
+  when: guest_fstab_rows | length > 0
+
+- name: Read parsed fstab entries
+  ansible.builtin.set_fact:
+    guest_fstab_entries: "{{ [] if guest_fstab_rows | length == 0 else (guest_fstab_table.stdout | from_json).filesystems }}"
+
+- name: Reject unreadable fstab rows or duplicate exact target entries
+  ansible.builtin.assert:
+    that:
+      - guest_fstab_entries | length == guest_fstab_rows | length
+      - guest_fstab_entries | selectattr('target', 'equalto', guest_disk.mount_path) | list | length <= 1
+
+- name: Resolve fstab path aliases
+  ansible.builtin.command:
+    argv:
+      - realpath
+      - -m
+      - --
+      - "{{ item.target if item.target.startswith('/') else '/dev/null' }}"
+      - "{{ item.source if item.source.startswith('/dev/') else '/dev/null' }}"
+  changed_when: false
+  register: guest_fstab_aliases
+  loop: "{{ guest_fstab_entries }}"
+  loop_control:
+    label: "{{ item.target }}"
+
+- name: Reject overlapping entries and competing device or target mappings
+  vars:
+    requested: "{{ guest_disk.mount_path }}"
+    entry: "{{ item.item }}"
+    canonical_target: "{{ item.stdout_lines[0] }}"
+    canonical_device: "{{ item.stdout_lines[1] }}"
+    same_uuid: "{{ guest_fs_uuid != '' and entry.source | lower in ['uuid=' ~ guest_fs_uuid, 'uuid=\"' ~ guest_fs_uuid ~ '\"'] }}"
+    same_label: "{{ guest_fs_label != '' and entry.source in ['LABEL=' ~ guest_fs_label, 'LABEL=\"' ~ guest_fs_label ~ '\"'] }}"
+    expected_source: "{{ 'UUID=' ~ guest_fs_uuid }}"
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines | length == 2
+      - not canonical_target.startswith(requested ~ '/')
+      - canonical_target == '/' or not requested.startswith(canonical_target ~ '/')
+      - canonical_target == requested or (not same_uuid and not same_label and canonical_device != guest_device.path)
+      - canonical_target != requested or (guest_fs_uuid != '' and entry.target == requested and entry.source == expected_source and entry.fstype == 'ext4' and entry.options == guest_mount_options and entry.freq | int == 0 and entry.passno | int == 2)
+  loop: "{{ guest_fstab_aliases.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"

@@ -1,0 +1,25 @@
+---
+- name: Check live mount conflicts and verify an exact match if already mounted
+  vars:
+    target: "{{ guest_disk.mount_path }}"
+    overlaps: >-
+      {%- set parents = [] -%}
+      {%- set parts = target.split('/') -%}
+      {%- for depth in range(2, parts | length) -%}
+      {%- set _ = parents.append(parts[:depth] | join('/')) -%}
+      {%- endfor -%}
+      {{ guest_live_mounts | selectattr('target', 'in', parents) | list
+         + guest_live_mounts | selectattr('target', 'match', '^' ~ (target | regex_escape) ~ '/') | list }}
+    exact: "{{ guest_live_mounts | selectattr('target', 'equalto', target) | list }}"
+    same_device: "{{ guest_live_mounts | selectattr('maj:min', 'equalto', guest_device['maj:min']) | list }}"
+  ansible.builtin.assert:
+    that:
+      - overlaps | length == 0
+      - exact | length <= 1
+      - exact == same_device
+      - exact | length == 0 or (exact[0].fstype == 'ext4' and exact[0].fsroot == '/' and 'rw' in exact[0].options.split(','))
+    fail_msg: "Conflicting live mounts for {{ guest_disk.volume_id }} at {{ guest_disk.mount_path }}."
+
+- name: Remember exact live mount entries
+  ansible.builtin.set_fact:
+    guest_active_mounts: "{{ guest_live_mounts | selectattr('target', 'equalto', guest_disk.mount_path) | list }}"
