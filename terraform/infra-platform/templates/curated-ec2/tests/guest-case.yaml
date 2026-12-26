@@ -1,0 +1,21 @@
+---
+- name: Run validation for the fixture
+  vars:
+    guest_manifest: "{{ guest_case.manifest | default({}) }}"
+    guest_live_mounts: "{{ guest_case.mounts | default([]) }}"
+  block:
+    - name: Check fixture against production tasks
+      ansible.builtin.include_tasks: "{{ guest_case.tasks_file }}"
+
+    - name: Record accepted fixture
+      ansible.builtin.set_fact:
+        guest_case_accepted: true
+  rescue:
+    - name: Record rejected fixture
+      ansible.builtin.set_fact:
+        guest_case_accepted: false
+
+- name: Verify expected validation outcome
+  ansible.builtin.assert:
+    that: guest_case_accepted == guest_case.expected
+    fail_msg: "Unexpected result for {{ guest_case.name }}"

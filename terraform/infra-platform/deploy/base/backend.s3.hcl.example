@@ -1,0 +1,5 @@
+bucket       = "replace-with-your-versioned-state-bucket"
+region       = "us-east-1"
+profile      = "infra-state"
+use_lockfile = true
+encrypt      = true

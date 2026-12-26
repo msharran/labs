@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guest readiness · CuratedEc2</title>
+  <link rel="stylesheet" href="spec.css">
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">CuratedEc2 / Guest readiness</p>
+    <h1>Attach at apply. Verify in the guest.</h1>
+    <p>The template owns the instance profile and guest setup through Systems Manager. It keeps telemetry and mount policy out of the resource modules. <code>module.ebs</code> creates the disk and AWS attachment; it never configures the guest.</p>
+  </header>
+  <nav aria-label="Guest spec sections">
+    <a href="index.html#guest">← Spec overview</a>
+    <a href="#association">Association</a>
+    <a href="#mounts">Mounts &amp; metrics</a>
+    <a href="#ami">Custom AMIs</a>
+    <a href="#diagnostics">Diagnostics</a>
+    <a href="#acceptance">Acceptance</a>
+  </nav>
+
+  <section id="association">
+    <p class="eyebrow">01 / Guest setup</p>
+    <h2>Run guest setup asynchronously</h2>
+    <figure>
+      <div class="diagram">
+        <div class="node"><strong>Template</strong><small>Supply instance and attached-volume identities</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node"><strong>State Manager</strong><small>Converge on the intended managed nodes</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node"><strong>AL2023 guest</strong><small>Verify volumes, mount disks, configure metrics</small></div>
+      </div>
+      <figcaption>Apply does not wait for guest readiness. A failed guest run must be visible separately; it is not a reason to replace the instance.</figcaption>
+    </figure>
+    <p>The SSM association targets the overlay tag and pins version 1 of a document named after its content. It runs the <a href="../../templates/curated-ec2/guest/README.md">guest Ansible playbook</a> locally. Each instance reads its own manifest. Instances with no data disks still configure guest metrics.</p>
+    <p class="references">AWS: <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-state.html">State Manager</a> · <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-instance-permissions.html">instance permissions</a></p>
+  </section>
+
+  <section id="mounts">
+    <p class="eyebrow">02 / Safe reconciliation</p>
+    <h2>Match by volume ID. Mount by UUID.</h2>
+    <div class="diagram" role="group" aria-label="One guest run checks the host, inspects the disk, mounts it, then configures metrics">
+      <div class="node"><strong>Preflight</strong><small>Check OS and expected disks</small></div><span class="arrow" aria-hidden="true">→</span>
+      <div class="node"><strong>Inspect disk</strong><small>Exact volume ID; prove blank before format</small></div><span class="arrow" aria-hidden="true">→</span>
+      <div class="node"><strong>Verify mount</strong><small>UUID · reboot persistence</small></div><span class="arrow" aria-hidden="true">→</span>
+      <div class="node root"><strong>Report metrics</strong><small>Root + memory; add confirmed data mounts</small></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Stage</th><th scope="col">Guest behavior</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Preflight</th><td>Require a supported Linux guest and reject mount-path or device conflicts before writing.</td></tr>
+          <tr><th scope="row">Identify</th><td>Match each expected EBS ID to exactly one whole Nitro NVMe device, not the attachment label or enumeration order. Do not write to the root device, ambiguous or in-use devices, or a device not positively identified.</td></tr>
+          <tr><th scope="row">Format and mount</th><td>Format only a positively identified, managed disk known to be blank. Preserve compatible existing filesystems. Mount by filesystem UUID and persist the verified mapping across reboot. Repeated runs must not reformat an existing disk or duplicate mount entries.</td></tr>
+          <tr><th scope="row">Monitor</th><td>Enable EC2 detailed monitoring for all instances separately from guest setup. Use CloudWatch Agent for memory and disk usage, including root and confirmed data mounts. Agent configuration alone does not prove metric delivery.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="references">AWS: <a href="https://docs.aws.amazon.com/ebs/latest/userguide/identify-nvme-ebs-device.html">EBS device identity</a> · <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/manage-detailed-monitoring.html">EC2 detailed monitoring</a> · <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-Configuration-File-Details.html">agent configuration</a></p>
+  </section>
+
+  <section id="ami">
+    <p class="eyebrow">03 / Prerequisites</p>
+    <h2>Custom AMI checklist</h2>
+    <p>AL2023 is the supported guest standard. It lets one Ansible playbook automate mounts and metrics for stock and custom images. See the <a href="../custom-ami.md">custom AMI build and qualification guide</a>. Other Linux distributions and operating systems need their own guest setup and validation before they are supported.</p>
+    <ul>
+      <li><strong>Image:</strong> Use AL2023 with SSM Agent, IMDSv2, and Nitro ENA and NVMe support. Bake Ansible, <code>ansible.posix</code>, and AWS CLI v2 into custom AMIs. The stock image can install the <code>ansible</code> RPM from its repository.</li>
+      <li><strong>IAM:</strong> Attach an EC2-trusted instance profile with SSM managed-node permissions. Limit any extra agent permissions to the guest setup and telemetry it needs.</li>
+      <li><strong>Network:</strong> Private instances need working DNS and HTTPS connectivity to the regional Systems Manager and CloudWatch endpoints. Provide package access if the guest needs Ansible or CloudWatch Agent. SSM does not require inbound SSH.</li>
+    </ul>
+    <p class="references">AWS: <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/agent-install-al2.html">AL2023 SSM Agent</a> · <a href="https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonSSMManagedInstanceCore.html">managed policy</a> · <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-create-vpc.html">SSM endpoints</a> · <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-setting-up-messageAPIs.html">message endpoints</a> · <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cloudwatch-and-interface-VPC.html">monitoring endpoint</a> · <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/download-CloudWatch-Agent-on-EC2-Instance-commandline-first.html">agent package</a></p>
+  </section>
+
+  <section id="diagnostics">
+    <p class="eyebrow">04 / Operator readout</p>
+    <h2><code>make status</code> reports guest state, not apply state</h2>
+    <p>Check whether the intended managed nodes are registered and online and whether guest setup is pending, successful or failed. Investigate failed runs using the available SSM results. Verify the actual mounted source and path and the published guest datapoints separately.</p>
+    <p class="references">AWS: <a href="https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_DescribeInstanceInformation.html">managed-node status</a> · <a href="https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_DescribeAssociationExecutionTargets.html">execution target results</a> · <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/metrics-collected-by-CloudWatch-agent.html">guest metrics</a></p>
+  </section>
+
+  <section id="acceptance">
+    <p class="eyebrow">05 / Verify after apply</p>
+    <h2>Acceptance checks</h2>
+    <ul>
+      <li>Verify SSM registration and a guest run against the intended nodes, including one with no data volumes.</li>
+      <li>Verify multiple EBS IDs map to the intended paths, persist through reboot, and retain data on a rerun. Confirm missing or conflicting devices are not formatted.</li>
+      <li>Verify actual EC2 detailed monitoring and memory and disk datapoints; show pending or failed guest status separately from Terraform apply.</li>
+    </ul>
+    <p>Record evidence on the <a href="verification.html#proof">verification checklist</a>.</p>
+  </section>
+</main>
+</body>
+</html>

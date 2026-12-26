@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Instance, network and data disks · CuratedEc2</title>
+  <link rel="stylesheet" href="spec.css">
+</head>
+<body>
+<main>
+  <header>
+    <a class="eyebrow" href="index.html#instance">← EC2 spec / instance</a>
+    <h1>Instance, network and data disks</h1>
+    <span class="stamp">Baseline resource contract</span>
+  </header>
+  <nav aria-label="Instance sections">
+    <a href="#decision">Module layout</a><a href="#interface">Interface</a><a href="#network">Network</a><a href="#volumes">Disks</a><a href="#checks">Checks</a>
+  </nav>
+
+  <section id="decision" aria-labelledby="decision-title">
+    <p class="eyebrow">01 / Ownership</p>
+    <h2 id="decision-title">One template, three reusable modules</h2>
+    <figure>
+      <div class="diagram">
+        <div class="node"><strong>Security group</strong><small>SG IDs → primary ENI</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node"><strong>EC2</strong><small>Instance ID + AZ → disk attachment</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node"><strong>EBS</strong><small>Volume ID → mount manifest</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node root"><strong>CuratedEc2 / SSM</strong><small>Mount disks and configure guest metrics</small></div>
+      </div>
+      <figcaption>The template owns target lookups, <a href="selection.html">AMI/type selection and fallback</a>, the IAM profile, and <a href="guest.html">SSM documents, associations, telemetry and mount policy</a>.</figcaption>
+    </figure>
+    <div class="table-wrap">
+      <table>
+        <caption>Child calls and resolved inputs from <code>templates/curated-ec2/</code></caption>
+        <thead><tr><th scope="col">Call / literal source</th><th scope="col">Inputs → resources</th><th scope="col">Outputs</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>security_group</code><br><code>../../modules/security-group</code></th><td>VPC, name, rules → one SG and its rules</td><td><code>id</code></td></tr>
+          <tr><th scope="row"><code>ec2</code><br><code>../../modules/ec2</code></th><td>Subnet, SG IDs, AMI/type, profile, launch settings, tags → one instance and managed primary ENI</td><td><code>instance_id</code>, <code>primary_eni_id</code>, <code>private_ip</code>, <code>availability_zone</code></td></tr>
+          <tr><th scope="row"><code>ebs</code><br><code>../../modules/ebs</code></th><td>AZ, size/type, device name, instance ID, tags → one disk and attachment; no guest logic</td><td><code>volume_id</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <figure>
+      <figcaption><code>templates/curated-ec2/main.tf</code> · disk wiring excerpt; volume settings omitted</figcaption>
+      <pre tabindex="0" data-terraform><code>locals {
+  disks = merge({}, [
+    for instance, settings in var.instances : {
+      for volume, disk in settings.volumes : "${instance}:${volume}" => {
+        instance = instance
+        size_gib = disk.size_gib
+        type     = disk.type
+        slot     = disk.slot
+      }
+    }
+  ]...)
+}
+
+module "ebs" {
+  source   = "../../modules/ebs"
+  for_each = local.disks
+
+  instance_id       = module.ec2[each.value.instance].instance_id
+  availability_zone = module.ec2[each.value.instance].availability_zone
+  size_gib          = each.value.size_gib
+  type              = each.value.type
+}</code></pre>
+    </figure>
+    <p><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each"><code>for_each</code></a> uses named inputs, not AWS IDs. A disk key like <code>api:cache</code> stays stable when maps reorder. Review renames as state moves or remove/add.</p>
+  </section>
+
+  <section id="interface" aria-labelledby="interface-title">
+    <p class="eyebrow">02 / Configuration</p>
+    <h2 id="interface-title">One overlay, one target</h2>
+    <p>An overlay supplies one account, region, existing VPC and existing subnet. Verify the subnet belongs to the VPC. Use its AZ for selection and disks; the overlay name comes from its directory.</p>
+    <p class="note"><a href="deployment.html">Deployment and Make safety</a>: use <code>deploy/base/backend.s3.hcl</code> with the same bucket, profile, region and locking across overlays. <a href="https://developer.hashicorp.com/terraform/language/backend/s3#state-storage">State key</a>: <code>templates/curated-ec2/&lt;name&gt;.tfstate</code>; use the <code>default</code> workspace and an isolated <code>TF_DATA_DIR</code>.</p>
+    <figure>
+      <figcaption>Values only (no <code>.tf</code>): <code>deploy/overlays/curated-ec2/stage-west/terraform.tfvars</code></figcaption>
+      <pre tabindex="0" data-terraform="tfvars" aria-label="Example CuratedEc2 native tfvars overlay"><code>aws_profile    = "stage-west"
+aws_account_id = "111122223333"
+aws_region     = "us-west-2"
+vpc_id         = "vpc-0123456789abcdef0"
+subnet_id      = "subnet-0123456789abcdef0"
+
+security_groups = {
+  app = {
+    ingress_rules = {
+      foo = {
+        ip_protocol                  = "tcp"
+        from_port                    = 8443
+        to_port                      = 8443
+        referenced_security_group_id = "sg-0123456789abcdef0"
+        description                  = "App traffic from foo"
+      }
+    }
+    egress_rules = {
+      all-ipv4 = { ip_protocol = "-1", cidr_ipv4 = "0.0.0.0/0", description = "Allow all IPv4 outbound" }
+    }
+  }
+}
+instances = {
+  api = {
+    arch    = "arm64"
+    size    = "small"
+    sg_refs = ["app"]
+    volumes = {
+      cache = { size_gib = 10, type = "gp3", slot = 0 }
+      data  = { size_gib = 30, type = "gp2", slot = 1, mount_path = "/mnt/app-data" }
+    }
+  }
+  worker = { arch = "x86_64", size = "large", sg_refs = ["app"] }
+}</code></pre>
+      <figcaption>Both ENIs use the managed <code>app</code> SG. The <code>foo</code> rule references an existing same-VPC SG on TCP 8443. All-IPv4 egress is explicit example input, not a default.</figcaption>
+    </figure>
+    <div class="table-wrap">
+      <table>
+        <caption>Core typed inputs</caption>
+        <thead><tr><th scope="col">Input</th><th scope="col">Shape</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Workload target</th><td><code>aws_profile</code>, <code>aws_account_id</code>, <code>aws_region</code>, <code>vpc_id</code> and <code>subnet_id</code> are strings. The account ID is 12 digits.</td></tr>
+          <tr><th scope="row"><code>instances</code></th><td>Map of instance objects. Each declares <code>arch</code> and <code>size</code>; <code>sg_refs</code> is a list of named SG aliases. During capacity recovery, <code>skip_instance_types</code> can exclude named types for that instance. Optional <code>custom_ami</code> is an object with a string <code>ami_id</code>. Optional <code>volumes</code> is a map of named disk objects.</td></tr>
+          <tr><th scope="row">Disk object</th><td><code>size_gib</code> and <code>slot</code> are integers; <code>type</code> and optional <code>mount_path</code> are strings.</td></tr>
+          <tr><th scope="row"><code>security_groups</code></th><td>Map of named group objects with named <code>ingress_rules</code> and <code>egress_rules</code> maps. See <a href="#network">rule fields</a>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Use stable names for instances, SGs, rules and disks. Resolve SG aliases in the supplied VPC; reject unknown aliases. Empty refs use a managed isolated SG. Use disk keys such as <code>api:cache</code> independently of AWS IDs and map order. Report resource identities separately from guest readiness.</p>
+  </section>
+
+  <section id="network" aria-labelledby="network-title">
+    <p class="eyebrow">03 / Launch</p>
+    <h2 id="network-title">Private ENI, explicit access</h2>
+    <figure>
+      <figcaption><code>modules/ec2/main.tf</code> · ENI, instance profile and metrics excerpt</figcaption>
+      <pre tabindex="0" data-terraform><code>resource "aws_network_interface" "primary" {
+  subnet_id       = var.subnet_id
+  security_groups = var.security_group_ids
+}
+
+resource "aws_instance" "this" {
+  ami                  = var.ami_id
+  instance_type        = var.instance_type
+  iam_instance_profile = var.instance_profile_name
+  monitoring           = true
+
+  primary_network_interface {
+    network_interface_id = aws_network_interface.primary.id
+  }
+
+  metadata_options {
+    http_tokens = "required"
+  }
+}</code></pre>
+    </figure>
+    <ul>
+      <li><strong>ENI:</strong> set SGs on the managed device-index-0 ENI, not the instance. Do not request a public IP or EIP. Verify the ENI stays private. No SSH rule or key pair.</li>
+      <li><strong>Rules:</strong> stand-alone ingress/egress only. No default ingress or egress; the provider removes AWS’s initial allow-all egress. Supply routes or endpoints, DNS and egress for SSM and telemetry; SSM needs no inbound instance rule.</li>
+      <li><strong>Monitoring and identity:</strong> enable one-minute detailed EC2 monitoring. Require IMDSv2 and attach the template’s SSM instance profile. Guest metrics and logs are separate.</li>
+    </ul>
+    <details>
+      <summary>Rule schema and launch settings</summary>
+      <ul>
+        <li>Provider subset: optional <code>description</code>; <code>ip_protocol</code> is <code>tcp</code>, <code>udp</code> or <code>-1</code>. Set integer <code>from_port</code>/<code>to_port</code> (0–65535, ordered) for TCP/UDP; omit both for <code>-1</code>. Exactly one of <code>cidr_ipv4</code>, <code>cidr_ipv6</code>, <code>referenced_security_group_id</code>. Reject duplicate effective permissions by direction after CIDR normalization. Stand-alone rules do not prevent out-of-band rules.</li>
+        <li>Use <code>primary_network_interface.network_interface_id</code>; omit instance subnet, SG and public-IP arguments. A live primary ENI cannot detach; sequence replacement and verify ENI retention (<code>delete_on_termination</code> is read-only here).</li>
+        <li><code>monitoring = true</code> (charges may apply). Recommend <code>http_endpoint = "enabled"</code>, <code>http_tokens = "required"</code>, <code>http_put_response_hop_limit = 1</code>, <code>instance_metadata_tags = "disabled"</code>. Custom AMIs must support IMDSv2.</li>
+        <li>One overlay role trusts <code>ec2.amazonaws.com</code>, uses <code>AmazonSSMManagedInstanceCore</code> plus scoped guest telemetry/config permissions. Keep provisioning separate; scope <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html"><code>iam:PassRole</code></a> to that role with <code>iam:PassedToService = ec2.amazonaws.com</code>.</li>
+      </ul>
+    </details>
+    <p class="references">Provider: <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/instance">instance</a>, <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/network_interface">ENI</a>, <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group">SG</a>, <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule">ingress</a>, <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule">egress</a>. AWS: <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-eni.html">ENI lifecycle and addressing</a>, <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/manage-detailed-monitoring.html">monitoring</a>, <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html">IMDS</a>, <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-instance-permissions.html">SSM permissions</a>, <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-create-vpc.html">SSM connectivity</a>.</p>
+  </section>
+
+  <section id="volumes" aria-labelledby="volumes-title">
+    <p class="eyebrow">04 / Persistence</p>
+    <h2 id="volumes-title">Keep data disks separate from compute</h2>
+    <p>Manage new <code>gp3</code> or <code>gp2</code> data disks in the instance AZ. Each disk has an input size and type. Set encryption explicitly on by default rather than relying on regional account defaults. Data disks are separate Terraform resources, not inline instance block devices.</p>
+    <p>Unique slots <code>0–10</code> map to <code>/dev/sdf</code>–<code>/dev/sdp</code>. Mount at <code>/mnt/&lt;volume-key&gt;</code> or override <code>mount_path</code>. See the <a href="guest.html#mounts">guest mount contract</a>.</p>
+    <p>Identify Nitro devices by EBS ID, not attachment name. Before detach or compute replacement, quiesce writes and unmount (or stop the guest); preserve the disk and reconverge mounts afterward.</p>
+    <p class="note"><strong>Saved-plan gate:</strong> require destructive confirmation for managed data-volume deletes, including replacements. Review the affected disk addresses and verify backups before confirming. Apply only the inspected saved plan. This is a Make workflow control, not protection against direct Terraform or AWS actions.</p>
+    <p class="references">Provider: <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ebs_volume">disk</a>, <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/volume_attachment">attachment</a>. AWS: <a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html">sizes</a>, <a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-encryption.html">encryption</a>, <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/device_naming.html">slots</a>, <a href="https://docs.aws.amazon.com/ebs/latest/userguide/identify-nvme-ebs-device.html">NVMe IDs</a>, <a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-detaching-volume.html">detach</a>. Terraform: <a href="https://developer.hashicorp.com/terraform/internals/json-format">plan actions</a>, <a href="https://developer.hashicorp.com/terraform/cli/commands/apply#saved-plan-mode">saved-plan apply</a>.</p>
+  </section>
+
+  <section id="checks" aria-labelledby="checks-title">
+    <p class="eyebrow">05 / Verification</p>
+    <h2 id="checks-title">Prove identity and persistence</h2>
+    <ul>
+      <li>Reject target, rule, alias, slot and mount errors; map reordering changes nothing.</li>
+      <li>Verify the private primary ENI, effective SGs, profile, monitoring and IMDSv2; confirm <a href="guest.html#acceptance">guest readiness</a> separately.</li>
+      <li>Keep disk IDs and test data through reboot and controlled compute replacement. Test gate rejection for removal, replacement, overlay destroy and stale plans.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
