@@ -48,7 +48,7 @@ set -eu
 dnf install -y amazon-ssm-agent awscli-2 ansible util-linux e2fsprogs diffutils
 systemctl enable --now amazon-ssm-agent
 
-# Optional: omit this line only if the workload can install the package at runtime.
+# Optional: omit these two commands only if the workload can install the package at runtime.
 dnf install -y amazon-cloudwatch-agent
 systemctl disable --now amazon-cloudwatch-agent
 ```
@@ -95,7 +95,7 @@ unset TOKEN
 
 ## 3. Capture only the root volume
 
-Check the whole root filesystem, not just the installation directory. Do not capture credentials, private keys, tokens, build logs or shell history with secrets, workload or user data, or test mount entries. Do not bake the builder’s identity, access grants, or guest manifest into the image. Use a new clean builder if you cannot verify that the filesystem is clean.
+Check the whole root filesystem, not just the installation directory. Remove builder-only accounts, access grants, SSH keys, and test mount entries. Do not capture credentials, tokens, logs or shell history with secrets, private data, or a guest manifest. Clear the builder’s cloud-init state with `sudo cloud-init clean --logs` before shutdown. Keep the stock first-boot setup so each clone gets its own identity and host keys. Use a new clean builder if you cannot verify that the filesystem is clean.
 
 On the workstation, use the same shell and `build_aws` function from step 1. Replace these values and inspect the builder first. Confirm the source AMI, architecture, `HttpTokens: required`, and that the only mapping is the root EBS volume.
 
@@ -141,6 +141,6 @@ instances = {
 Without `selection_pin`, a visible, available, compatible custom AMI takes priority. An omitted, invisible, or unavailable custom AMI falls back to stock AL2023 for the same region and architecture. Invalid inputs, known incompatibilities, and denied reads fail rather than fall back. Instance-type selection stays within the declared tier and subnet Availability Zone. If no eligible type remains for the selected AMI, planning fails; it does not change the tier or try the stock AMI instead. A `selection_pin` bypasses AMI discovery, so do not use one to qualify this path.
 
 1. **Metadata pass:** Follow the [AWS deployment workflow](../README.md#aws-deployment) through `make init` and `make plan`. Confirm the planned `selection` output contains your exact AMI ID, not the fallback. Metadata does not verify boot, launch capacity, or guest compatibility.
-2. **Live smoke test:** Apply the reviewed plan in a disposable AWS overlay. Use a blank test data volume and run `make status` with the same overlay. Confirm SSM is online and the guest association succeeds. On the instance, check the exact mount with `findmnt --mountpoint /mnt/ami-smoke` and match its UUID and NVMe serial to the expected volume. Write a test file, reboot, and verify the same mount and file. In CloudWatch, verify fresh `CWAgent` memory and disk datapoints for the instance, including `/` and the test mount. A successful apply or association does not establish these results. Floci cannot replace this smoke test.
+2. **Live smoke test:** Apply the reviewed plan in a disposable AWS overlay. Declare a blank test data volume with mount path `/mnt/ami-smoke`. Run `make status` with the same overlay. Confirm SSM is online and the guest association succeeds. On the instance, check the exact mount with `findmnt --mountpoint /mnt/ami-smoke` and match its UUID and NVMe serial to the expected volume. Write a test file, reboot, and verify the same mount and file. In CloudWatch, verify fresh `CWAgent` memory and disk datapoints for the instance, including `/` and the test mount. A successful apply or association does not establish these results. Floci cannot replace this smoke test.
 
 For other Linux distributions, add a distribution-specific guest bootstrap path, supported image selection, and live qualification first. For other operating systems, also provide the OS-specific SSM command, storage, and telemetry setup. Neither is supported today. Passing metadata checks alone does not add OS support.
