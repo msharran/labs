@@ -14,7 +14,7 @@ An overlay supplies values, a template defines a complete stack, and modules own
 | [`templates/curated-ec2/`](templates/curated-ec2/main.tf) | The stack-specific Terraform root. It calls the modules, selects the AMI and instance type, and owns the SSM instance profile and guest setup. See [selection and fallback](docs/spec/selection.html) and [guest configuration](templates/curated-ec2/guest/README.md). An Availability Zone offering does not guarantee launch capacity. |
 | [`deploy/base/`](deploy/base/) | Common configuration copied into the generated root: the AWS provider, S3 backend declaration, and provider lock file. This folder also holds the mode-specific backend settings used at init. |
 | [`deploy/overlays/curated-ec2/`](deploy/overlays/curated-ec2/) | Values for a deployment target, not Terraform resource definitions. Compare [dev-east](deploy/overlays/curated-ec2/dev-east/terraform.tfvars) (`us-east-1`, x86_64) and [stage-west](deploy/overlays/curated-ec2/stage-west/terraform.tfvars) (`us-west-2`, arm64). |
-| [`scripts/`](scripts/) | The deployment wrapper behind the [Make targets](Makefile). It assembles the root, binds the backend, and checks saved plans. |
+| [`scripts/`](scripts/) | The helper behind the [Make targets](Makefile). It prepares a working directory, saves a Terraform plan, and checks that exact plan before apply. Start with the template and modules above to review the resources. |
 | [`tests/floci/`](tests/floci/) and [template tests](templates/curated-ec2/tests/) | Emulator setup and verification, plus mock Terraform tests and guest fixtures. |
 | [`docs/`](docs/) | The design specification, verification results, and supporting images. |
 | [`.agents/`](.agents/) | Instructions for coding agents that run the local emulator workflow. |
@@ -84,7 +84,7 @@ The local workflow uses the real Terraform template and modules with an isolated
 
 The Compose setup pins Floci 2.7.0 and mounts the Docker socket. Run it only with a trusted image. Removing or recreating the container can discard emulator state.
 
-See [recorded results and gaps](docs/spec/verification.html#proof) for mock tests, guest fixtures, and both Floci deployments. Floci checks resource configuration and state. It cannot verify live AWS capacity, IAM enforcement, SSM execution or readiness, NVMe or post-reboot mounts, or metric delivery.
+See [recorded results and gaps](docs/spec/verification.html#proof) for mock tests, guest fixtures, and both Floci deployments. For exact coverage and replay commands, see the [test evidence handoff](docs/testing.md). Floci checks resource configuration and state. It cannot verify live AWS capacity, IAM enforcement, SSM execution or readiness, NVMe or post-reboot mounts, or metric delivery.
 
 ### AWS deployment
 
