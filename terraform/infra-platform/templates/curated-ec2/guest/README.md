@@ -12,6 +12,6 @@
 | `tasks/metrics.yaml` | Reconciles CloudWatch Agent for memory, root usage, and verified data mounts. |
 | `status.py` | Runs on the operator’s machine via `make status`. It never runs on an instance. |
 
-Bake SSM Agent, Ansible with `ansible.posix`, and AWS CLI v2 into custom AL2023 AMIs. These images also need the standard Linux storage tools. Enable SSM Agent at boot. Stock AL2023 needs network access to its package repositories if Ansible or CloudWatch Agent must be installed.
+Bake SSM Agent, Ansible with `ansible.posix`, and AWS CLI v2 into custom AL2023 AMIs. These images also need the standard Linux storage tools. Enable SSM Agent at boot. See the [custom AMI build and qualification guide](../../../docs/custom-ami.md). Stock AL2023 needs network access to its package repositories if Ansible or CloudWatch Agent must be installed.
 
 Terraform apply does not wait for guest readiness. Run `make status` with the same overlay and mode. A successful SSM result does not prove data persisted after reboot or that CloudWatch received metrics.

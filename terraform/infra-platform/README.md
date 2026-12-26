@@ -102,6 +102,6 @@ make apply  OVERLAY=stage-west
 make status OVERLAY=stage-west
 ```
 
-Bake SSM Agent, Ansible, and `ansible.posix` into custom AL2023 AMIs. The stock Amazon Linux 2023 image can install Ansible from its package repository. See the [guest file layout](templates/curated-ec2/guest/README.md).
+To use your own image, follow [Build a custom AMI for CuratedEc2](docs/custom-ami.md). The stock Amazon Linux 2023 image can install Ansible from its package repository. See the [guest file layout](templates/curated-ec2/guest/README.md).
 
 Apply success does not establish guest readiness. Check SSM status, mounts, and CloudWatch data points separately. The template enables EC2 detailed monitoring and uses separate guest metrics for memory and disk usage.

@@ -65,6 +65,7 @@
   <section id="ami">
     <p class="eyebrow">03 / Prerequisites</p>
     <h2>Custom AMI checklist</h2>
+    <p>AL2023 is the supported guest standard. It lets one Ansible playbook automate mounts and metrics for stock and custom images. See the <a href="../custom-ami.md">custom AMI build and qualification guide</a>. Other Linux distributions and operating systems need their own guest setup and validation before they are supported.</p>
     <ul>
       <li><strong>Image:</strong> Use AL2023 with SSM Agent, IMDSv2, and Nitro ENA and NVMe support. Bake Ansible, <code>ansible.posix</code>, and AWS CLI v2 into custom AMIs. The stock image can install the <code>ansible</code> RPM from its repository.</li>
       <li><strong>IAM:</strong> Attach an EC2-trusted instance profile with SSM managed-node permissions. Limit any extra agent permissions to the guest setup and telemetry it needs.</li>
