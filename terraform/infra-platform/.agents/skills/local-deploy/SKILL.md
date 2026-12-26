@@ -52,6 +52,8 @@ The deploy uses the real Terraform template and modules. A catalog override in t
 
 Get explicit user approval before any deletion or replacement, including a regular plan with delete actions. This also applies to resets that remove local state or fixtures. Do not remove the Compose service, bucket, or `.work/` as a cleanup shortcut.
 
-If the user requests an overlay teardown, create the plan with `make plan MODE=floci OVERLAY=dev-east DESTROY=1` (or use `stage-west`). Show the proposed deletions and obtain explicit approval for that plan before applying it. For EBS deletes or replacements, verify backups and pass `APPROVE_DISK_DELETES` only for the exact Terraform addresses the guard reports and the user approves. Use the same `make apply` command and keep its confirmation prompt.
+If the user requests an overlay teardown, run `make plan MODE=floci OVERLAY=dev-east DESTROY=1` (or use `stage-west`). Show the proposed deletions and obtain explicit user approval for that saved plan. Then run `make destroy MODE=floci OVERLAY=dev-east`, using the same overlay as the plan. This applies the saved plan and always prompts, even with `CONFIRM=1`. Do not use `make apply` for a destroy plan.
+
+For EBS deletes or replacements on either path, verify backups. Pass `APPROVE_DISK_DELETES` only for the exact Terraform addresses the guard reports and the user approves.
 
 After both overlays apply, run `uv run tests/floci/verify_deploy.py` to check their resources and state without changing them. The separate `uv run tests/floci/verify.py` API probe creates and deletes temporary fixtures. Run that probe only with user approval for the cleanup.

@@ -112,14 +112,17 @@ make check  OVERLAY=stage-west MODE=floci</code></pre>
         <thead><tr><th scope="col">Target</th><th scope="col">Behavior</th></tr></thead>
         <tbody>
           <tr><th scope="row"><code>init</code></th><td>Assemble the root locally and initialize the S3 backend with the common settings and derived overlay key. Use the <code>default</code> workspace and an isolated Terraform data directory.</td></tr>
-          <tr><th scope="row"><code>plan</code></th><td>Use the selected native tfvars, verify the target account and subnet membership, and save the plan for that run.</td></tr>
-          <tr><th scope="row"><code>apply</code></th><td>Check the saved plan still matches its inputs and target; after an input or configuration change, run <code>init</code> and <code>plan</code> again. Show the exact plan and require confirmation for <a href="instance.html#volumes">destructive data-volume actions</a> before applying that file. Do not silently replan.</td></tr>
+          <tr><th scope="row"><code>plan</code></th><td>Use the selected overlay inputs and save the exact Terraform plan. Set <code>DESTROY=1</code> to save a destroy plan instead of a regular plan.</td></tr>
+          <tr><th scope="row"><code>apply</code></th><td>Apply a reviewed regular plan file. Reject destroy plans. A regular plan can still delete or replace resources.</td></tr>
+          <tr><th scope="row"><code>destroy</code></th><td>Apply only a reviewed destroy plan file. Always prompt for confirmation, even with <code>CONFIRM=1</code>. Run Terraform in saved-plan apply mode, not <code>terraform destroy</code>.</td></tr>
           <tr><th scope="row"><code>status</code></th><td>Inspect guest status separately; a successful Terraform apply is not proof of <a href="guest.html#diagnostics">SSM readiness, mounts or guest metrics</a>.</td></tr>
           <tr><th scope="row"><code>check</code></th><td>Check formatting, validate the assembled root, and run mock tests without initializing a backend.</td></tr>
         </tbody>
       </table>
     </div>
-    <p>For destructive data-volume actions, <code>apply</code> reports the exact Terraform addresses it needs in <code>APPROVE_DISK_DELETES</code>. Review the plan and backups before supplying them. The approval list must match the affected addresses; do not use wildcards.</p>
+    <p>To tear down the AWS example, run <code>make plan OVERLAY=stage-west DESTROY=1</code>, then <code>make destroy OVERLAY=stage-west</code>. For Floci, add <code>MODE=floci</code> to both commands. Use the same overlay and mode as the deployment.</p>
+    <p>Both execution targets check the backend, workload target, and plan fingerprints. They display and apply the exact saved plan without replanning. If inputs or configuration change, run <code>init</code> and <code>plan</code> again.</p>
+    <p>For <a href="instance.html#volumes">data-volume deletes or replacements</a>, both targets require the exact Terraform addresses in <code>APPROVE_DISK_DELETES</code>. Review the plan and verify backups before supplying them. Do not use wildcards.</p>
     <p class="note">The local bootstrap writes network and catalog fixtures under <code>.work/</code>. Use <code>--configure-profiles</code> to add the two workload profiles and shared state profile to <code>~/.aws/config</code>. All three use loopback. The catalog fixtures cover the deployment graph; mock tests cover AWS discovery.</p>
   </section>
 

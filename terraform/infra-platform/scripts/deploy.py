@@ -141,6 +141,7 @@ def preflight_pairs(env, profile, region, subnet, report, instances):
 
 
 def check():
+    run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(ROOT / 'tests'), '-p', 'test_deploy.py'])
     run(['terraform', 'fmt', '-check', '-recursive', 'deploy', 'modules', 'templates'])
     with tempfile.TemporaryDirectory(prefix='curated-ec2-check-') as directory:
         target = assembly(Path(directory))
@@ -156,6 +157,7 @@ def check():
 
 
 def deploy(command, mode, name, work):
+    require(command in ('init', 'plan', 'apply', 'destroy', 'status'), f'Unknown command: {command}')
     env = environment(mode)
     target = work / 'build/templates' / TEMPLATE
     backend = BASE / ('backend.floci.hcl' if mode == 'floci' else 'backend.s3.hcl')
@@ -240,17 +242,17 @@ resource "aws_ssm_document" "guest" {
         return
 
     require(binding.exists(), 'Run make init first.')
-    if command in ('plan', 'apply'):
+    if command in ('plan', 'apply', 'destroy'):
         require(init_digest.exists() and json.loads(init_digest.read_text()) == fingerprint(),
                 'Inputs or Terraform configuration changed. Run make init again.')
-        versioned()
     if command == 'plan':
+        versioned()
         invalidate()
         destroy = os.environ.get('DESTROY') == '1'
         tf('plan', '-input=false', '-lock-timeout=30s', *arguments, f'-out={plan}',
            *(['-destroy'] if destroy else []))
         selected_target(json.loads(tf('show', '-json', str(plan), capture=True)))
-        receipt.write_text(json.dumps({**fingerprint(), 'plan': digest([plan])}))
+        receipt.write_text(json.dumps({**fingerprint(), 'plan': digest([plan]), 'destroy': destroy}))
         return
     if command == 'status':
         outputs = json.loads(tf('output', '-json', capture=True))
@@ -262,10 +264,17 @@ resource "aws_ssm_document" "guest" {
         status.loader.exec_module(module)
         return module.main(outputs, lambda region, *args: aws(env, profile, region, *args))
 
-    require(plan.is_file() and receipt.is_file(), 'Run make plan first.')
+    destroy = command == 'destroy'
+    plan_command = 'make plan DESTROY=1' if destroy else 'make plan'
+    require(plan.is_file() and receipt.is_file(), f'Run {plan_command} first.')
     recorded = json.loads(receipt.read_text())
-    require(all(recorded[k] == v for k, v in {**fingerprint(), 'plan': digest([plan])}.items()),
-            'The saved plan changed or is stale. Run make plan again.')
+    require(all(recorded.get(k) == v for k, v in {**fingerprint(), 'plan': digest([plan])}.items())
+            and type(recorded.get('destroy')) is bool,
+            f'The saved plan changed or is stale. Run {plan_command} again.')
+    require(recorded['destroy'] is destroy,
+            'This is a teardown plan. Use make destroy.' if not destroy
+            else 'This is a normal plan. Run make plan DESTROY=1 first.')
+    versioned()
     report = json.loads(tf('show', '-json', str(plan), capture=True))
     variables, selected = selected_target(report)
     region, profile = variables['aws_region'], variables['aws_profile']
@@ -284,8 +293,9 @@ resource "aws_ssm_document" "guest" {
             'Disk deletion approval must match exactly these Terraform addresses: ' + repr(sorted(destructive)))
     tf('show', str(plan))
     try:
-        if mode != 'floci' or os.environ.get('CONFIRM') != '1':
-            require(input(f'Apply this saved plan to {mode}/{name}? [yes/no] ') == 'yes', 'Canceled.')
+        if destroy or mode != 'floci' or os.environ.get('CONFIRM') != '1':
+            kind = 'teardown ' if destroy else ''
+            require(input(f'Apply this saved {kind}plan to {mode}/{name}? [yes/no] ') == 'yes', 'Canceled.')
         tf('apply', '-input=false', '-lock-timeout=30s', str(plan))
     finally:
         invalidate()

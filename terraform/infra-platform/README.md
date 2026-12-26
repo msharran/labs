@@ -21,7 +21,7 @@ An overlay supplies values, a template defines a complete stack, and modules own
 
 ## Generated working directory and state
 
-`make init` assembles the template and common base into a generated root, with a copy of the child modules alongside the template tree. The overlay stays in `deploy/overlays/` and the wrapper passes its `terraform.tfvars` to Terraform at plan time.
+`make init` rebuilds `build/templates/curated-ec2/` and `build/modules/` from the corresponding source trees. It skips hidden files and `__pycache__`, then adds `deploy/base/*.tf` and `.terraform.lock.hcl` to the generated root. It rejects base `.tf` files that collide with template files. The layout preserves relative module sources such as `../../modules/ec2`. The overlay and backend settings stay in `deploy/`; the wrapper passes their paths to Terraform.
 
 Each `MODE` (`aws` by default, or `floci`) and `OVERLAY` pair has its own generated directory. For example, `aws/stage-west` and `floci/stage-west` use separate directories:
 
@@ -35,10 +35,10 @@ Each `MODE` (`aws` by default, or `floci`) and `OVERLAY` pair has its own genera
 ├── initialized                  # Source and build fingerprints from init
 ├── run.lock                     # Serializes commands for this pair
 ├── reviewed.tfplan              # Saved plan
-└── reviewed.json                # Plan and input fingerprints
+└── reviewed.json                # Plan type and input fingerprints
 ```
 
-Floci bootstrap also writes `network.tfvars.json` and `catalog.json` in that pair's directory.
+Floci bootstrap also writes `network.tfvars.json` and `catalog.json` in that pair's directory. At init, the wrapper generates `catalog_override.tf` in the Terraform root to use that catalog instead of live discovery. It also generates `floci_override.tf` for loopback endpoints and the SSM document format readback workaround.
 
 A generated working directory is a filesystem path, not a Terraform workspace. The wrapper always sets `TF_WORKSPACE=default`. Remote state is separate from `.work/`: each mode uses its own backend settings, and overlays in that mode share a versioned S3 bucket with locking enabled. The wrapper derives one key per overlay: `templates/curated-ec2/<overlay>.tfstate`. The same overlay name uses the same key string in either mode, but AWS and Floci use separate backends.
 
@@ -46,10 +46,37 @@ A generated working directory is a filesystem path, not a Terraform workspace. T
 
 1. `make init` discards any previous plan, rebuilds the root, and initializes the selected backend. It does not migrate state if the backend binding changes.
 2. `make plan` replaces the previous plan with `reviewed.tfplan` and records fingerprints of the inputs, generated build, and plan file. Keep saved plans private: they can contain sensitive values.
-3. `make apply` checks those fingerprints and the target, displays the exact plan, and applies only that file after confirmation. It does not replan. If inputs or configuration change, run `make init` and `make plan` again.
+3. `make apply` accepts only regular plans. `make plan DESTROY=1` saves a destroy plan instead, and `make destroy` accepts only a saved destroy plan. Both execution targets check the fingerprints, backend and workload target, display the saved plan, and apply that exact file without replanning. `make destroy` always prompts, even with `CONFIRM=1`. If inputs or configuration change, run `make init` and `make plan` again.
 4. The wrapper removes the plan and its receipt after the confirmation and apply stage, even if confirmation is declined or Terraform apply fails. Errors before that stage can leave the files in place.
 
-For data-volume deletes or replacements, verify backups and approve the exact Terraform addresses reported by the guard. See the [deployment commands and behavior](docs/spec/deployment.html#commands) and [state safeguards](docs/spec/deployment.html#contract).
+A regular plan can still delete or replace resources. On both paths, verify backups before approving data-volume deletes or replacements. Set `APPROVE_DISK_DELETES` to exactly the Terraform addresses the guard reports. See the [deployment commands](docs/spec/deployment.html#commands) and [state safeguards](docs/spec/deployment.html#contract).
+
+### Terraform commands under the wrapper
+
+For review only: these are the Terraform calls for `MODE=floci OVERLAY=dev-east`, after assembly. Use Make rather than running these commands directly. This excerpt omits environment isolation, backend and workload checks, the plan receipt, and confirmation.
+
+```sh
+root=$(pwd -P)  # From terraform/infra-platform/
+work="$root/.work/floci/dev-east"
+target="$work/build/templates/curated-ec2"
+plan="$work/reviewed.tfplan"
+export TF_DATA_DIR="$work/tf-data" TF_WORKSPACE=default TF_IN_AUTOMATION=true
+
+terraform -chdir="$target" init -input=false -lockfile=readonly \
+  -backend-config="$root/deploy/base/backend.floci.hcl" \
+  -backend-config=key=templates/curated-ec2/dev-east.tfstate
+terraform -chdir="$target" plan -input=false -lock-timeout=30s \
+  -var-file="$root/deploy/overlays/curated-ec2/dev-east/terraform.tfvars" \
+  -var=overlay_name=dev-east -var-file="$work/network.tfvars.json" \
+  -var=aws_profile=floci-curated-ec2-dev-east -var=aws_account_id=000000000000 \
+  -out="$plan"
+terraform -chdir="$target" show -json "$plan"  # Wrapper checks plan data.
+terraform -chdir="$target" show "$plan"        # Wrapper displays the plan for review.
+terraform -chdir="$target" apply -input=false -lock-timeout=30s "$plan"
+terraform -chdir="$target" output -json        # Wrapper reads IDs before checking SSM.
+```
+
+AWS mode uses `deploy/base/backend.s3.hcl` and omits the Floci network, profile, and account arguments. In both modes, `make plan DESTROY=1` adds `-destroy` to `terraform plan`. `make destroy` runs `terraform apply` on that saved plan, not `terraform destroy`.
 
 ## Deploy
 
@@ -78,7 +105,7 @@ make apply  OVERLAY=dev-east MODE=floci
 make status OVERLAY=dev-east MODE=floci
 ```
 
-Floci uses the `curated-ec2-local-state` bucket. Obtain explicit approval before deleting or replacing local resources.
+Floci uses the `curated-ec2-local-state` bucket. Obtain explicit approval before deleting or replacing local resources. See [Tear down an overlay](#tear-down-an-overlay).
 
 The local workflow uses the real Terraform template and modules with an isolated catalog override. Floci omits ENA and boot-mode metadata and returns nonstandard AMI IDs. `make check` tests the AWS discovery path separately with mocks. After both overlays apply, run `uv run tests/floci/verify_deploy.py` to verify their resources and state. The separate `uv run tests/floci/verify.py` probe creates and deletes temporary resources to check emulator APIs.
 
@@ -105,3 +132,14 @@ make status OVERLAY=stage-west
 To use your own image, follow [Build a custom AMI for CuratedEc2](docs/custom-ami.md). The stock Amazon Linux 2023 image can install Ansible from its package repository. See the [guest file layout](templates/curated-ec2/guest/README.md).
 
 Apply success does not establish guest readiness. Check SSM status, mounts, and CloudWatch data points separately. The template enables EC2 detailed monitoring and uses separate guest metrics for memory and disk usage.
+
+### Tear down an overlay
+
+Use the same mode and overlay as the deployment. This example targets local Floci, not AWS:
+
+```sh
+make plan MODE=floci OVERLAY=dev-east DESTROY=1
+make destroy MODE=floci OVERLAY=dev-east
+```
+
+Review the saved plan before you confirm. If the EBS guard reports data-volume addresses, verify backups and rerun `make destroy` with the exact list in `APPROVE_DISK_DELETES`. Teardown affects only resources managed by that overlay. The existing VPC, subnet, and shared state bucket remain in place.

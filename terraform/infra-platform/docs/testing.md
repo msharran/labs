@@ -1,6 +1,6 @@
 # Testing and evidence
 
-**Recorded:** 11 Terraform mock cases, 10 Python tests, and 17 Ansible validation fixtures passed. Both example overlays applied to Floci 2.7.0. Repeat plans, including after the project directory moved, had no changes. No live AWS acceptance run was performed.
+**Recorded:** 11 Terraform mock cases, 10 selection unit tests, 6 saved-plan wrapper tests, and 17 Ansible validation fixtures passed. Both example overlays applied to Floci 2.7.0. Repeat plans, including after the project directory moved, had no changes. No live AWS acceptance run was performed.
 
 Use this page to distinguish a test result from a proposed check. The [verification checklist](spec/verification.html) groups the same evidence by deployment behavior and evaluation criteria.
 
@@ -21,6 +21,7 @@ ansible-playbook -i localhost, templates/curated-ec2/tests/guest-unit.yaml
 | [Selection mock plans](../templates/curated-ec2/tests/selection.tftest.hcl) · **7** | x86_64 and arm64 defaults; `amd64` normalization; custom AMI miss; preferred type absent or skipped; alternate type; no offers or usable metadata; invalid default; pinned pair. The multi-instance plan also checks stable names, SG references, and disk slot/mount defaults. |
 | [Validation mock plans](../templates/curated-ec2/tests/validation.tftest.hcl) · **4** | Reject an unknown SG, a duplicate disk slot, overlapping mount paths, and a subnet in the wrong VPC. |
 | [Selection lookup unit tests](../templates/curated-ec2/tests/test_selection_lookup.py) · **10** | Mock the AWS CLI subprocess. Check exact custom lookup without an owner filter; empty and unavailable results; incompatible or conflicting images; missing or unusable type metadata; API failure; wrong account; and rejection of CLI v1. A lookup error is not treated as a miss. |
+| [Saved-plan wrapper unit tests](../tests/test_deploy.py) · **6** | Mock Terraform and AWS CLI subprocesses. Check plan-type routing, exact disk approvals, mandatory destroy confirmation, backend and target checks, stale inputs or plan bytes, and cleanup after failed planning or execution. The success case calls `terraform apply` only on the reviewed file. |
 | [Ansible guest fixtures](../templates/curated-ec2/tests/guest-unit.yaml) · **17** | Nine manifest cases check diskless instances, disjoint paths, wrong schema or identity, invalid devices, traversal, and duplicate or overlapping targets. Eight synthetic mount-table cases check empty or correct mounts and reject a wrong/shared device, read-only mounts, subdirectory binds, and parent/child mounts. |
 
 The guest test recap was `failed=0` and `changed=0`. The harness caught 13 deliberately rejected fixtures. It did not format, mount, edit `/etc/fstab`, or contact AWS.
@@ -59,17 +60,34 @@ The independent [`uv run tests/floci/verify.py`](../tests/floci/verify.py) API p
 
 ### Recorded workflow probes — not part of the automated suite
 
-Run these only against disposable state. Use `MODE=floci` throughout. For any negative apply probe, leave `CONFIRM` unset and supply no confirmation. Check the expected rejection, not just the exit code.
+These are prior observations, not results from a run of the new `make destroy` target. Rerun probes only against disposable state. Use `MODE=floci` throughout. For negative probes, leave `CONFIRM` unset unless the probe tests the override. Do not confirm execution. Check the rejection message, not just the exit code.
 
 | Probe | What was done and observed |
 | --- | --- |
 | State lock contention | Put a conditional lock at the west overlay's actual `.tfstate.tflock` key, then ran `make plan`. Terraform failed to acquire the lock. Removed only the object version created for the probe. |
 | Changed inputs | Saved a plan, then changed the overlay values before `apply`. The wrapper required a fresh `init` and rejected the apply. |
 | Cross-overlay plan | Copied the west plan over the east plan without changing the east receipt. The wrapper rejected the saved plan fingerprint. |
-| Unapproved EBS deletion | Generated an east destroy plan (`DESTROY=1`) and attempted apply without `APPROVE_DISK_DELETES`. The guard required the exact data-volume addresses; no delete ran. |
+| Unapproved EBS deletion | Before the dedicated destroy target, generated an east destroy plan (`DESTROY=1`) and attempted `make apply` without `APPROVE_DISK_DELETES`. The guard required the exact data-volume addresses; no delete ran. |
 | Wrong target | Changed the Floci fixture's `vpc_id` but kept its subnet. The Terraform subnet/VPC check failed. |
 | Stable resource keys | Reversed the east disk map order: no-op plan. Added `api:audit` (1 GiB gp3, slot 2): only a new volume and attachment plus one manifest update. Existing disks stayed unchanged in the plan. The added disk plan was not applied. |
 | Directory move | Re-initialized and planned both overlays from `terraform/infra-platform/` against their existing Floci state. Both were no-ops. |
+
+### Dedicated teardown target — recorded rejection checks
+
+The `dev-east` Floci run rejected all three cases below. The state object kept the same version and contents. The readback verifier still passed for both overlays. No teardown was applied. The wrapper unit tests cover the successful dispatch and the mandatory prompt without deleting resources.
+
+To reproduce the rejection checks on disposable Floci state, keep `DESTROY`, `CONFIRM`, and `APPROVE_DISK_DELETES` unset in your shell. The input redirections prevent confirmation even if a guard reaches the prompt.
+
+```sh
+make init    MODE=floci OVERLAY=dev-east
+make plan    MODE=floci OVERLAY=dev-east
+make destroy MODE=floci OVERLAY=dev-east </dev/null  # Reject a regular plan.
+make plan    MODE=floci OVERLAY=dev-east DESTROY=1
+make apply   MODE=floci OVERLAY=dev-east </dev/null  # Reject a teardown plan.
+make destroy MODE=floci OVERLAY=dev-east </dev/null  # Reject missing disk approvals.
+make plan    MODE=floci OVERLAY=dev-east              # Restore a regular plan.
+uv run tests/floci/verify_deploy.py
+```
 
 ## Emulator limits and live follow-up
 
