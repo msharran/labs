@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CuratedEc2 · Terraform specification</title>
+  <link rel="stylesheet" href="spec.css">
+  <style>
+    .mast, .section-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1rem; }
+    .section-head { justify-content: flex-start; }
+    .folio { color: var(--muted); }
+    .stack .node { border-top: 3px solid var(--accent); }
+    .stack code { display: block; margin: .25rem 0; }
+    .state-rail { padding: .48rem .72rem; border: 1px solid var(--line); border-top: 0; background: var(--panel); font-size: .87rem; }
+    .state-rail strong { color: var(--accent); }
+    .atlas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; list-style: none; padding: 0; }
+    .atlas li { margin: 0; }
+    .atlas a { display: inline-block; margin-bottom: .22rem; font-weight: 700; }
+    @media (max-width: 780px) { .atlas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="mast"><span class="eyebrow">Infrastructure / design specification</span><span class="eyebrow folio">CuratedEc2 / 01</span></div>
+    <h1>CuratedEc2</h1>
+    <span class="stamp">Baseline specification</span>
+    <p>Deploy a standard EC2 design with configuration only. Each template is a Terraform root; reusable modules manage the resources.</p>
+  </header>
+  <nav aria-label="Spec contents">
+    <a href="#deployment">Architecture</a><a href="deployment.html#commands">Overlay walkthrough</a><a href="#instance">Contracts</a><a href="verification.html">Verification checklist</a><a href="module-comparison.html">Design record</a>
+  </nav>
+
+  <section id="deployment" aria-labelledby="arch-title">
+    <div class="section-head"><span class="label">01</span><h2 id="arch-title">Four layers, one run</h2></div>
+    <figure>
+      <div class="diagram stack">
+        <div class="node"><span class="label">01 · Values</span><strong>Overlay</strong><code>deploy/overlays/curated-ec2/&lt;name&gt;/</code><small>Target, instances, disks, rules. No Terraform configuration blocks.</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node"><span class="label">02 · Common config</span><strong>Deploy base</strong><code>deploy/base/</code><small>Common provider and backend configuration for assembly.</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node root"><strong>03 · CuratedEc2 root</strong><code>templates/curated-ec2/</code><small>Assembled with base config; owns selection, IAM, security and guest setup.</small></div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="node"><span class="label">04 · Resources</span><strong>Reusable modules</strong><code>modules/</code><small>EC2 + primary ENI · EBS + attachment · SG + rules.</small></div>
+      </div>
+      <p class="state-rail"><strong>STATE TRACK</strong> · The base uses the same S3 backend settings for every overlay. Only the key changes. <a href="deployment.html">See layout, state and Make commands →</a></p>
+      <figcaption>The overlay names the target; the template owns the design. Changing region or environment does not require a code edit.</figcaption>
+    </figure>
+  </section>
+
+  <section id="instance" aria-labelledby="contract-title">
+    <div class="section-head"><span class="label">02</span><h2 id="contract-title">Read by contract</h2></div>
+    <ul class="atlas">
+      <li class="node"><a href="deployment.html">Deployment</a><small>Source and working trees, native tfvars, and one overlay from init to guest status.</small></li>
+      <li class="node"><a href="instance.html">Instances &amp; disks</a><small>Named inputs, one primary ENI per instance, template-owned SGs, separate data disks.</small></li>
+      <li class="node" id="selection"><a href="selection.html">Image &amp; type</a><small>Custom AMI or regional Amazon Linux 2023; ordered type selection within the supplied subnet’s AZ.</small></li>
+      <li class="node" id="guest"><a href="guest.html">Guest readiness</a><small>SSM mounts disks and configures memory and disk metrics after apply.</small></li>
+    </ul>
+    <p class="note"><strong>Two checks, not one:</strong> an AZ offering does not guarantee launch capacity. A successful Terraform apply does not prove the guest is ready.</p>
+  </section>
+
+  <section id="evaluation" aria-labelledby="done-title">
+    <div class="section-head"><span class="label">03</span><h2 id="done-title">Evidence for review</h2></div>
+    <p>Review modularity, naming, state management and stable iteration alongside deployment behavior. The <a href="verification.html">verification checklist</a> separates baseline requirements from the evidence still needed for emulator and AWS runs.</p>
+  </section>
+  <footer class="references"><a href="../../README.md">Repository layout</a> · <a href="module-comparison.html">Earlier alternatives and scores</a></footer>
+</main>
+</body>
+</html>

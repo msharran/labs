@@ -1,0 +1,114 @@
+---
+- name: Check whether CloudWatch Agent is installed
+  ansible.builtin.stat:
+    path: /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+    get_checksum: false
+    get_attributes: false
+    get_mime: false
+  register: guest_agent_ctl
+
+- name: Install CloudWatch Agent when it is not baked in
+  ansible.builtin.dnf:
+    name: amazon-cloudwatch-agent
+    state: present
+    lock_timeout: 30
+  when: not guest_agent_ctl.stat.exists
+
+- name: Check CloudWatch service state
+  ansible.builtin.service_facts:
+
+- name: Check for preexisting CloudWatch configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_attributes: false
+    get_mime: false
+  loop:
+    - /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+    - /etc/amazon-cloudwatch-agent/amazon-cloudwatch-agent.json
+    - /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d/file_guest-cloudwatch.json
+    - /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d
+  register: guest_agent_configuration
+
+- name: Inspect CloudWatch configuration fragments
+  ansible.builtin.find:
+    paths: /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d
+    file_type: any
+    hidden: true
+  register: guest_agent_fragments
+  when: guest_agent_configuration.results[3].stat.isdir | default(false)
+
+- name: Do not take over an unmanaged CloudWatch Agent configuration
+  vars:
+    config: "{{ guest_agent_configuration.results }}"
+    active: "{{ ansible_facts.services.get('amazon-cloudwatch-agent.service', {}).get('state') == 'running' }}"
+  ansible.builtin.assert:
+    that:
+      - not config[0].stat.exists and not config[1].stat.exists
+      - not config[2].stat.exists or (config[2].stat.isreg and not config[2].stat.islnk)
+      - not config[3].stat.exists or (config[3].stat.isdir and not config[3].stat.islnk)
+      - guest_agent_fragments is skipped or guest_agent_fragments.skipped_paths | length == 0
+      - >-
+        guest_agent_fragments is skipped or
+        guest_agent_fragments.files | map(attribute='path') | map('basename')
+        | difference(['file_guest-cloudwatch.json', 'file_guest-cloudwatch.json.tmp']) | length == 0
+      - not active or config[2].stat.exists
+    fail_msg: Existing CloudWatch Agent configuration is not managed by this guest playbook.
+
+- name: Read the managed CloudWatch configuration if present
+  ansible.builtin.slurp:
+    src: /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d/file_guest-cloudwatch.json
+  register: guest_agent_installed
+  when: guest_agent_configuration.results[2].stat.exists
+
+- name: Define root, memory and verified data mount metrics
+  ansible.builtin.set_fact:
+    guest_agent_desired:
+      agent:
+        metrics_collection_interval: 60
+        omit_hostname: true
+      metrics:
+        namespace: CWAgent
+        append_dimensions:
+          InstanceId: '${aws:InstanceId}'
+        metrics_collected:
+          mem:
+            measurement: [used_percent]
+          disk:
+            measurement: [used_percent]
+            resources: "{{ guest_confirmed_paths | sort }}"
+            drop_device: true
+            ignore_file_system_types: [tmpfs, devtmpfs, overlay, squashfs]
+
+- name: Apply managed configuration only when it changed or the service is not running
+  vars:
+    active: "{{ ansible_facts.services.get('amazon-cloudwatch-agent.service', {}).get('state') == 'running' }}"
+  when: not active or guest_agent_installed is skipped or guest_agent_installed.content | b64decode | from_json != guest_agent_desired
+  block:
+    - name: Write the desired configuration in the private playbook directory
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/guest-cloudwatch.json"
+        content: "{{ guest_agent_desired | to_nice_json }}\n"
+        mode: '0600'
+
+    - name: Apply CloudWatch Agent configuration
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - '90'
+          - /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+          - -a
+          - fetch-config
+          - -m
+          - ec2
+          - -c
+          - "file:{{ playbook_dir }}/guest-cloudwatch.json"
+          - -s
+
+- name: Inspect CloudWatch Agent service after configuration
+  ansible.builtin.service_facts:
+
+- name: Require an active CloudWatch Agent
+  ansible.builtin.assert:
+    that: ansible_facts.services.get('amazon-cloudwatch-agent.service', {}).get('state') == 'running'
+    success_msg: METRICS_CONFIGURED

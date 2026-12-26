@@ -1,0 +1,166 @@
+---
+- name: Reconcile managed data mount
+  vars:
+    disks: "{{ (guest_disks.stdout | from_json).blockdevices }}"
+    serial: "{{ guest_disk.volume_id | replace('-', '') }}"
+    candidates: >-
+      {{ disks | selectattr('name', 'match', '^nvme[0-9]+n[0-9]+\Z')
+               | selectattr('type', 'equalto', 'disk')
+               | selectattr('model', 'match', '^Amazon Elastic Block Store\s*\Z')
+               | selectattr('serial', 'in', [serial, guest_disk.volume_id]) | list }}
+  block:
+    - name: Wait for the planned EBS volume by Nitro model and serial
+      ansible.builtin.command:
+        argv: [lsblk, --bytes, --json, --nodeps, --output, '{{ guest_nvme_columns }}']
+      register: guest_disks
+      changed_when: false
+      until: guest_disks.rc == 0 and candidates | length > 0
+      retries: 7
+      delay: 2
+
+    - name: Require exactly one disk at a canonical Nitro device path
+      ansible.builtin.assert:
+        that:
+          - candidates | length == 1
+          - candidates[0].path == '/dev/' ~ candidates[0].name
+          - candidates[0].size | int > 0
+
+    - name: Remember the selected device
+      ansible.builtin.set_fact:
+        guest_device: "{{ candidates[0] }}"
+
+    - name: Check live device, mount and path safety
+      ansible.builtin.include_tasks: guard.yaml
+
+    - name: Probe the selected filesystem
+      ansible.builtin.include_tasks: probe.yaml
+
+    - name: Check persisted mappings before any disk writes
+      ansible.builtin.include_tasks: fstab.yaml
+
+    - name: Format only a verified blank disk
+      when: guest_probe.rc == 2
+      block:
+        - name: Reject unrecognized signatures before scanning the entire disk
+          ansible.builtin.command:
+            argv: [timeout, '15', wipefs, --no-act, --json, --output, TYPE, '--', '{{ guest_device.path }}']
+          register: guest_signatures
+          changed_when: false
+
+        - name: Require no signatures and remaining scan budget
+          ansible.builtin.assert:
+            that:
+              - (guest_signatures.stdout | from_json).signatures == []
+              - guest_device.size | int <= guest_scan_budget | int
+              - (now(utc=true, fmt='%s') | int) < (guest_scan_deadline | int)
+            fail_msg: Unknown signatures or the blank scan budget (50 GiB / 900 s) is exhausted.
+
+        - name: Charge blank scan budget even if the scan fails
+          ansible.builtin.set_fact:
+            guest_scan_budget: "{{ (guest_scan_budget | int) - (guest_device.size | int) }}"
+
+        - name: Read every advertised byte and require all zeros
+          vars:
+            remaining: "{{ [1, (guest_scan_deadline | int) - (now(utc=true, fmt='%s') | int)] | max }}"
+          ansible.builtin.command:
+            argv: [timeout, '{{ remaining }}', cmp, --bytes, '{{ guest_device.size }}', '--', '{{ guest_device.path }}', /dev/zero]
+          changed_when: false
+
+        - name: Recheck live guard after the long read
+          ansible.builtin.include_tasks: guard.yaml
+
+        - name: Recheck fstab after the long read
+          ansible.builtin.include_tasks: fstab.yaml
+
+        - name: Reprobe immediately before formatting
+          ansible.builtin.command:
+            argv: [timeout, '15', blkid, -p, -o, export, '--', '{{ guest_device.path }}']
+          register: guest_final_blank_probe
+          changed_when: false
+          failed_when: guest_final_blank_probe.rc != 2 or guest_final_blank_probe.stdout != '' or guest_final_blank_probe.stderr != ''
+
+        - name: Ensure the disk remained unmounted
+          ansible.builtin.assert:
+            that: guest_active_mounts | length == 0
+
+        # A single -F permits whole-disk ext4 but does not override in-use protection.
+        - name: Create whole-disk ext4
+          ansible.builtin.command:
+            argv: [timeout, '60', mkfs.ext4, -q, -F, -E, nodiscard, '--', '{{ guest_device.path }}']
+
+    - name: Read final filesystem identifiers
+      ansible.builtin.include_tasks: probe.yaml
+
+    - name: Require an ext4 UUID before mounting
+      ansible.builtin.assert:
+        that: guest_probe.rc == 0 and guest_fs_uuid is match(guest_uuid_pattern)
+
+    - name: Check fstab for the final UUID, label and target
+      ansible.builtin.include_tasks: fstab.yaml
+
+    - name: Look up the UUID without a cached device mapping
+      ansible.builtin.command:
+        argv: [timeout, '15', blkid, -c, /dev/null, -t, 'UUID={{ guest_fs_uuid }}', -o, device]
+      register: guest_uuid_devices
+      changed_when: false
+
+    - name: Require that the filesystem UUID uniquely identifies this disk
+      ansible.builtin.assert:
+        that: guest_uuid_devices.stdout_lines == [guest_device.path]
+
+    - name: Create missing mount directories
+      ansible.builtin.file:
+        path: "{{ guest_disk.mount_path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      when: not guest_path_stats.results[-1].stat.exists
+
+    - name: Recheck live safety before mounting
+      ansible.builtin.include_tasks: guard.yaml
+
+    - name: Mount by UUID without changing fstab yet
+      ansible.posix.mount:
+        path: "{{ guest_disk.mount_path }}"
+        src: "UUID={{ guest_fs_uuid }}"
+        fstype: ext4
+        opts: "{{ guest_mount_options }}"
+        state: ephemeral
+      when: guest_active_mounts | length == 0
+
+    - name: Verify mounted device and target
+      ansible.builtin.include_tasks: guard.yaml
+
+    - name: Require a verified live mount before persistence
+      ansible.builtin.assert:
+        that: guest_active_mounts | length == 1
+
+    - name: Recheck fstab before persistence
+      ansible.builtin.include_tasks: fstab.yaml
+
+    - name: Persist the verified UUID mapping
+      ansible.posix.mount:
+        path: "{{ guest_disk.mount_path }}"
+        src: "UUID={{ guest_fs_uuid }}"
+        fstype: ext4
+        opts: "{{ guest_mount_options }}"
+        dump: '0'
+        passno: '2'
+        state: present
+
+    - name: Add verified mount to disk metrics
+      ansible.builtin.set_fact:
+        guest_confirmed_paths: "{{ guest_confirmed_paths + [guest_disk.mount_path] }}"
+
+    - name: Report verified mount
+      ansible.builtin.debug:
+        msg: "MOUNT_OK {{ guest_disk.volume_id }} {{ guest_disk.mount_path }}"
+  rescue:
+    - name: Report mount failure and continue
+      ansible.builtin.debug:
+        msg: "MOUNT_FAILED {{ guest_disk.mount_path }}: {{ ansible_failed_task.name }}"
+
+    - name: Remember mount failure
+      ansible.builtin.set_fact:
+        guest_failed: true

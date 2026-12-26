@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Module comparison archive · CuratedEc2</title>
+  <link rel="stylesheet" href="spec.css">
+</head>
+<body>
+<main>
+  <header>
+    <a class="eyebrow" href="index.html">← EC2 spec</a>
+    <h1>Module comparison</h1>
+    <p><span class="stamp">Historical</span> The original scorecard records the draft comparison. The current template-root design supersedes the earlier shared-root hybrid.</p>
+  </header>
+  <nav aria-label="Comparison sections">
+    <a href="#rankings">Prior scores</a>
+    <a href="#wiring-title">Current wiring</a>
+    <a href="#workflow-title">Deployment boundary</a>
+  </nav>
+
+  <section aria-labelledby="rankings">
+    <h2 id="rankings">Prior scores</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Original draft scores">
+      <table>
+        <caption>Original totals across modularity, naming, state, and iteration. The hybrid was not scored.</caption>
+        <thead><tr><th scope="col">Draft</th><th scope="col">Where composition lived</th><th scope="col">Prior score</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">A · Values-only overlay</th><td>Shared root</td><td>10 / 12</td></tr>
+          <tr><th scope="row">B · All-in-one child</th><td>One public child called by the caller’s root</td><td>11 / 12</td></tr>
+          <tr><th scope="row">C · Three module types</th><td>Caller’s root wired the modules</td><td>10 / 12</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="layout-title" aria-labelledby="wiring-title">
+    <h2 id="wiring-title">Current wiring</h2>
+    <p>CuratedEc2 is a template root assembled with common base configuration. A values-only overlay selects its target; the template composes reusable primitives.</p>
+    <div class="diagram" role="group" aria-label="Overlay values and base configuration feed the CuratedEc2 root, which calls three primitives">
+      <div class="node"><strong>Overlay</strong><small>Values only</small></div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div class="node"><strong>Common base</strong><small><code>deploy/base/</code> · provider and backend configuration</small></div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div class="node root"><strong>CuratedEc2 root</strong><small><code>templates/curated-ec2/</code> · lookup, fallback, IAM profile, SSM, telemetry, mount policy</small></div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div class="node"><strong>Primitives</strong><small><code>ec2</code> · instance + primary ENI<br><code>ebs</code> · disk + attachment<br><code>security_group</code> · group + rules</small></div>
+    </div>
+    <p>EBS calls use stable <code>&lt;instance&gt;:&lt;volume&gt;</code> keys and take the target from <code>module.ec2[instance].instance_id</code>.</p>
+  </section>
+
+  <section aria-labelledby="workflow-title">
+    <h2 id="workflow-title">Deployment boundary</h2>
+    <p id="values-title">An overlay under <code>deploy/overlays/curated-ec2/&lt;name&gt;/</code> contains values, not <code>.tf</code> files. Overlays share backend settings but each uses its own state key. See the <a href="deployment.html">deployment spec</a> for the proposed file and key conventions and the Make safety gates.</p>
+  </section>
+
+  <section class="references" aria-labelledby="references-title">
+    <h2 id="references-title">Terraform references</h2>
+    <p><a href="https://developer.hashicorp.com/terraform/language/block/module">Module calls</a> · <a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each">Iteration keys</a> · <a href="https://developer.hashicorp.com/terraform/language/values/outputs#child-module-outputs">Child module outputs</a> · <a href="https://developer.hashicorp.com/terraform/language/backend/s3">S3 backend</a></p>
+  </section>
+</main>
+</body>
+</html>

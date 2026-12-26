@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CuratedEc2 · Image and type selection</title>
+  <link rel="stylesheet" href="spec.css">
+</head>
+<body>
+  <main>
+    <header>
+      <span class="eyebrow">CuratedEc2 / 03 Selection</span>
+      <h1>Choose an image and instance type</h1>
+      <p class="stamp">Selection contract</p>
+      <p>CuratedEc2 resolves each named instance in the overlay’s region and subnet. The reusable EC2 module receives one explicit AMI/type pair; it does not choose alternatives.</p>
+    </header>
+    <nav aria-label="Related specification pages">
+      <a href="index.html#selection">← Spec overview</a>
+      <a href="#image">Image</a>
+      <a href="#types">Types</a>
+      <a href="#launch">Recovery</a>
+      <a href="#verification">Checks</a>
+    </nav>
+
+    <section id="flow">
+      <h2>Selection pipeline</h2>
+      <figure>
+        <div class="diagram">
+          <div class="node"><strong>Named instance</strong><small>Arch · tier · subnet AZ ID</small></div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="node"><strong>Resolve image</strong><small>Custom or regional AL2023</small></div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="node"><strong>Pick type</strong><small>First compatible candidate offered in the AZ</small></div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="node"><strong>Hand off pair</strong><small><code>module.ec2[instance]</code></small></div>
+        </div>
+        <figcaption>Illustrative fallback: <code>api: arm64/small → AL2023 arm64 → first type not offered → next compatible offered type</code>.</figcaption>
+      </figure>
+    </section>
+
+    <section id="image">
+      <h2>AMI lookup</h2>
+      <p><strong>Approved custom-image rule:</strong> Supply only <code>custom_ami.ami_id</code>. Look up the exact ID in the workload account and region. Use the image if it is visible, compatible, and <code>available</code>. Do not filter by owner or by how the account received access.</p>
+      <figure>
+        <figcaption>Example lookup · use the same AWS identity and region as the Terraform provider</figcaption>
+        <pre tabindex="0"><code>aws ec2 describe-images \
+  --profile stage-west --region us-west-2 \
+  --filters 'Name=image-id,Values=ami-0123456789abcdef0' \
+  --query 'Images[].{ID:ImageId,State:State,Arch:Architecture}' \
+  --output json</code></pre>
+      </figure>
+      <p><a href="https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeImages.html">DescribeImages</a> supports an exact <code>image-id</code> filter. A successful empty response is not the same as an API error or proof that the image does not exist. AMI metadata must fit the declared architecture and selected type; it does not prove the <a href="guest.html#ami">guest prerequisites</a> or launch permissions.</p>
+      <p>If no custom AMI is supplied, or the lookup shows it is not visible or unavailable, resolve the Amazon-managed default for the same region and architecture. Use the regional <a href="https://docs.aws.amazon.com/linux/al2023/ug/ec2.html">AL2023 public parameter</a> and check the resulting image before launch. Report invalid or incompatible inputs, denied reads and an unusable default; do not mask those errors as a custom lookup miss.</p>
+      <ul>
+        <li><code>/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64</code></li>
+        <li><code>/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64</code></li>
+      </ul>
+    </section>
+
+    <section id="types">
+      <h2>Ordered candidates in the subnet’s AZ</h2>
+      <p>Use the instance’s <code>arch</code> and <code>size</code> to narrow the candidate list. Filter by AMI compatibility and by <a href="https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstanceTypeOfferings.html">EC2 offerings</a> for the selected subnet’s AZ. Select the first eligible candidate in template order, not the order of the API response. For example, if <code>m7g.large</code> and <code>m6g.large</code> are candidates in that order, and only <code>m6g.large</code> is offered, choose <code>m6g.large</code>.</p>
+      <p>If no compatible type is offered, report the exhausted list rather than silently skipping the instance or changing its architecture, size or placement.</p>
+    </section>
+
+    <section id="launch">
+      <h2>Launch and recovery</h2>
+      <p class="note"><strong>Offered does not mean in stock.</strong> The saved plan uses the resolved pair. EC2 can still reject the launch with <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/troubleshooting-launch.html">insufficient capacity</a>, or an AMI can become unavailable between plan and launch. Do not switch under the same reviewed plan.</p>
+      <p>After a failed or ambiguous apply, inspect Terraform state and AWS before retrying. Confirm whether the instance, ENI or volumes already exist; reconcile any partial creation. For an unavailable AMI, re-resolve it. If an offered type lacks capacity, wait or exclude that type for the affected instance using <code>skip_instance_types</code>. Review a fresh plan and confirm it does not disturb successful instances or disks. Changing subnets is an explicit placement change, not automatic fallback. Diagnose IAM, KMS, quota and other errors rather than retrying them as shortages.</p>
+    </section>
+
+    <section id="verification">
+      <h2>Acceptance checks</h2>
+      <ul>
+        <li>Verify a compatible custom AMI wins and an omitted or unavailable custom image uses the correct regional default. Check both architectures and a denied lookup separately.</li>
+        <li>Remove the first offered type and verify ordered fallback in the same AZ; exhaust candidates and verify a clear error without launching.</li>
+        <li>Check that a launch-time rejection requires a fresh review and does not cause an in-apply switch. See the <a href="verification.html#requirements">verification checklist</a>.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

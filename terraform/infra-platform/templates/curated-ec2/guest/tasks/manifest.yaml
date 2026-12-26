@@ -1,0 +1,35 @@
+---
+- name: Check manifest schema and identity
+  ansible.builtin.assert:
+    that:
+      - guest_manifest is mapping
+      - guest_manifest.schema_version is integer and guest_manifest.schema_version == 1
+      - guest_manifest.instance_id == guest_expected_instance
+      - guest_manifest.mounts is sequence and guest_manifest.mounts is not string and guest_manifest.mounts is not mapping
+      - guest_manifest.mounts | length <= 11
+
+- name: Check manifest mount fields
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.volume_id is string and item.volume_id is match('^vol-(?:[0-9a-f]{8}|[0-9a-f]{17})\Z')
+      - item.mount_path is string and item.mount_path is match('^/mnt(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+\Z')
+  loop: "{{ guest_manifest.mounts }}"
+
+- name: Require unique manifest volume IDs and paths
+  vars:
+    volume_ids: "{{ guest_manifest.mounts | map(attribute='volume_id') | list }}"
+    paths: "{{ guest_manifest.mounts | map(attribute='mount_path') | list }}"
+  ansible.builtin.assert:
+    that:
+      - volume_ids | unique | length == volume_ids | length
+      - paths | unique(case_sensitive=true) | length == paths | length
+
+- name: Reject overlapping manifest mount paths
+  ansible.builtin.assert:
+    that: guest_manifest.mounts | selectattr('mount_path', 'match', '^' ~ (item.mount_path | regex_escape) ~ '/') | list | length == 0
+  loop: "{{ guest_manifest.mounts }}"
+
+- name: Accept validated mount list
+  ansible.builtin.set_fact:
+    guest_mounts: "{{ guest_manifest.mounts }}"

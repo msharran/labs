@@ -1,0 +1,99 @@
+---
+- name: Test guest validation without network or device changes
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    guest_expected_instance: i-0123456789abcdef0
+    valid_manifest:
+      schema_version: 1
+      instance_id: i-0123456789abcdef0
+      mounts: []
+    valid_mount: {volume_id: vol-0123456789abcdef0, mount_path: /mnt/data}
+    other_mount: {volume_id: vol-1123456789abcdef0, mount_path: /mnt/data-longer}
+    guest_disk: "{{ valid_mount }}"
+    guest_device: {'maj:min': '259:1'}
+    root_mount: {target: /, 'maj:min': '259:0', fstype: ext4, fsroot: /, options: 'rw,relatime'}
+    data_mount: {target: /mnt/data, 'maj:min': '259:1', fstype: ext4, fsroot: /, options: 'rw,relatime'}
+  tasks:
+    - name: Exercise manifest validation
+      ansible.builtin.include_tasks: guest-case.yaml
+      loop_control:
+        loop_var: guest_case
+        label: "{{ guest_case.name }}"
+      loop:
+        - name: no data volumes
+          expected: true
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest }}"
+        - name: disjoint paths with a shared prefix
+          expected: true
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'mounts': [valid_mount, other_mount]}) }}"
+        - name: wrong schema
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'schema_version': 2}) }}"
+        - name: wrong instance
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'instance_id': 'i-1123456789abcdef0'}) }}"
+        - name: invalid volume identity
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'mounts': [valid_mount | combine({'volume_id': '/dev/nvme1n1'})]}) }}"
+        - name: traversal segments
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'mounts': [valid_mount | combine({'mount_path': '/mnt/data/../escape'})]}) }}"
+        - name: nested targets
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'mounts': [valid_mount, other_mount | combine({'mount_path': '/mnt/data/child'})]}) }}"
+        - name: duplicate volume IDs
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'mounts': [valid_mount, other_mount | combine({'volume_id': valid_mount.volume_id})]}) }}"
+        - name: duplicate mount paths
+          expected: false
+          tasks_file: ../guest/tasks/manifest.yaml
+          manifest: "{{ valid_manifest | combine({'mounts': [valid_mount, other_mount | combine({'mount_path': valid_mount.mount_path})]}) }}"
+
+    - name: Exercise exact live mount validation
+      ansible.builtin.include_tasks: guest-case.yaml
+      loop_control:
+        loop_var: guest_case
+        label: "{{ guest_case.name }}"
+      loop:
+        - name: unmounted target
+          expected: true
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount] }}"
+        - name: exact existing device and target
+          expected: true
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, data_mount] }}"
+        - name: wrong device at the target
+          expected: false
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, data_mount | combine({'maj:min': '259:2'})] }}"
+        - name: device also mounted elsewhere
+          expected: false
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, data_mount, data_mount | combine({'target': '/elsewhere'})] }}"
+        - name: read-only mount at the target
+          expected: false
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, data_mount | combine({'options': 'ro,relatime'})] }}"
+        - name: subdirectory bind at the target
+          expected: false
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, data_mount | combine({'fsroot': '/another-directory'})] }}"
+        - name: mounted parent
+          expected: false
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, root_mount | combine({'target': '/mnt'})] }}"
+        - name: mounted child
+          expected: false
+          tasks_file: ../guest/tasks/live.yaml
+          mounts: "{{ [root_mount, root_mount | combine({'target': '/mnt/data/child'})] }}"

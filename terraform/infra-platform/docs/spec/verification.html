@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verification checklist · CuratedEc2</title>
+  <link rel="stylesheet" href="spec.css">
+</head>
+<body>
+<main>
+  <header>
+    <a class="eyebrow" href="index.html#evaluation">← EC2 spec / evidence</a>
+    <h1>Verification checklist</h1>
+    <p>Required behavior, evaluation criteria, and evidence from local verification. Live AWS acceptance is separate.</p>
+  </header>
+  <nav aria-label="Verification sections">
+    <a href="#requirements">Required behavior</a><a href="#criteria">Evaluation criteria</a><a href="#proof">Local results and gaps</a>
+  </nav>
+  <section id="requirements" aria-labelledby="requirements-title">
+    <h2 id="requirements-title">Required behavior</h2>
+    <ul>
+      <li>Deploy named EC2 instances from the same <a href="deployment.html">Terraform template</a> in multiple regions and environments. Select the target through values, not changes to the template.</li>
+      <li>Use a compatible custom AMI when available. Verify an omitted or unavailable custom AMI resolves to the regional, architecture-matched Amazon-managed default.</li>
+      <li>Choose a type using architecture and AZ availability. Remove the first offered candidate and verify selection of the next eligible type. <a href="selection.html#launch">Distinguish an offering from live capacity</a>; record safe recovery for launch-time changes. Do not count exhaustion of all eligible choices as successful deployment.</li>
+      <li>Create and attach multiple <a href="instance.html#volumes">EBS volumes</a> with different sizes and types. Verify each configured mount path, then reboot and verify it again.</li>
+      <li>Create a <a href="instance.html#network">private primary network interface</a>. Test an instance with one managed security group and another with multiple groups. Verify effective rules on the ENIs.</li>
+      <li>Enable and verify EC2 metrics on every instance. Attach an IAM role through an instance profile and demonstrate an <a href="guest.html#association">SSM operation</a> on the managed instances.</li>
+      <li>Review best practices through concrete checks: verify private addressing, explicit security group rules, IMDSv2, encrypted disks, limited IAM permissions, and confirmation for destructive disk changes.</li>
+    </ul>
+  </section>
+  <section id="criteria" aria-labelledby="criteria-title">
+    <h2 id="criteria-title">Evaluation criteria</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Criterion</th><th scope="col">Evidence to record</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Code modularity</th><td>Trace the root’s inputs and outputs through EC2/ENI, EBS/attachment, and security group/rule modules. Show that selection and guest policy stay in the root.</td></tr>
+          <tr><th scope="row">Naming conventions</th><td>Compare Terraform addresses, AWS names and tags across overlays and repeated plans. Confirm each maps back to a stable configuration key.</td></tr>
+          <tr><th scope="row">State management</th><td>Record the two overlay keys in the common S3 backend, the default workspace, and locking and versioning checks. Demonstrate no cross-overlay writes and rejection of stale or wrong-overlay plans.</td></tr>
+          <tr><th scope="row">Use of iterated resources</th><td>Reorder input maps and verify no resource change. Add a disk and confirm the other disk addresses and IDs remain unchanged.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section id="proof" aria-labelledby="proof-title">
+    <h2 id="proof-title">Local results and gaps</h2>
+    <ul>
+      <li><strong>Selection and validation:</strong> <code>make check</code> passed 11 Terraform mock cases and 10 Python tests. Coverage included available, missing, and unavailable custom AMIs, both default architectures, and instance type fallback and exhaustion. Ansible core 2.15 also passed syntax checks and 17 guest manifest and mount-conflict fixtures.</li>
+      <li><strong>Floci 2.7.0:</strong> <code>dev-east</code> in <code>us-east-1</code> and <code>stage-west</code> in <code>us-west-2</code> applied and had no changes on repeat plans. <code>uv run tests/floci/verify_deploy.py</code> verified three instances, private primary ENIs, one or two security groups per instance, detailed monitoring settings, encrypted disks, IAM profiles, and the SSM document and manifests.</li>
+      <li><strong>State and iteration:</strong> The two state keys had independent lineages in one versioned bucket. A held lock blocked Terraform. The wrapper rejected a wrong-overlay plan, a stale plan, an incorrect VPC, and an unapproved data-disk delete. Disk reordering was a no-op. Adding one disk changed only that disk, its attachment, and its instance manifest.</li>
+      <li><strong>Not verified on AWS:</strong> Live AMI access and capacity, IAM enforcement, SSM execution, mounts after reboot, and EC2 or guest metric delivery. Floci reported the nodes as unregistered. It uses catalog fixtures instead of the production discovery APIs.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

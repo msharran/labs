@@ -1,0 +1,22 @@
+set -eu
+umask 077
+test "$(id -u)" = 0
+exec 9>/run/curated-ec2.lock
+flock -n 9
+
+# Custom AMIs should bake Ansible in. Stock AL2023 can install it from its RPM repo.
+if ! command -v ansible-playbook >/dev/null; then
+  . /etc/os-release
+  test "$ID" = amzn && test "$VERSION_ID" = 2023
+  timeout 180 dnf install -y ansible
+fi
+
+work=$(mktemp -d /run/curated-ec2.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+mkdir tasks
+: > ansible.cfg
+${playbook_files}
+
+ANSIBLE_CONFIG="$work/ansible.cfg" ANSIBLE_LOCAL_TEMP="$work/controller" ANSIBLE_REMOTE_TEMP="$work/modules" \
+  ansible-playbook -i localhost, playbook.yaml --extra-vars 'guest_manifest_prefix=${manifest_prefix}'

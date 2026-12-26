@@ -1,0 +1,96 @@
+---
+- name: Inspect selected device node without following symlinks
+  ansible.builtin.stat:
+    path: "{{ guest_device.path }}"
+    get_attributes: false
+    get_checksum: false
+    get_mime: false
+  register: guest_device_stat
+
+- name: Require a real block node
+  ansible.builtin.assert:
+    that:
+      - guest_device_stat.stat.isblk | default(false)
+      - not (guest_device_stat.stat.islnk | default(false))
+
+- name: Reinspect device identity, descendants and swap status
+  ansible.builtin.command:
+    argv: [lsblk, --bytes, --json, --list, --output, '{{ guest_nvme_columns }},MOUNTPOINTS', '--', '{{ guest_device.path }}']
+  register: guest_device_list
+  changed_when: false
+
+- name: Require the same writable whole disk, not swap or a parent of partitions or holders
+  vars:
+    current: "{{ (guest_device_list.stdout | from_json).blockdevices }}"
+  ansible.builtin.assert:
+    that:
+      - current | length == 1
+      - current[0].path == guest_device.path
+      - current[0]['maj:min'] == guest_device['maj:min']
+      - current[0].type == 'disk'
+      - current[0].model | trim == 'Amazon Elastic Block Store'
+      - current[0].serial | trim | regex_replace('^vol-', 'vol') == guest_disk.volume_id | replace('-', '')
+      - current[0].size | int == guest_device.size | int
+      - not (current[0].ro | bool)
+      - "'[SWAP]' not in current[0].mountpoints"
+
+- name: Enumerate kernel holders directly in sysfs
+  ansible.builtin.find:
+    paths: "/sys/block/{{ guest_device.name }}/holders"
+    file_type: any
+    hidden: true
+  register: guest_holders
+
+- name: Require no device-mapper, RAID or other kernel holder
+  ansible.builtin.assert:
+    that:
+      - guest_holders.skipped_paths | length == 0
+      - guest_holders.matched == 0
+
+- name: Read the current kernel mount table
+  ansible.builtin.command:
+    argv: [findmnt, --kernel, --list, --json, --output, 'TARGET,MAJ:MIN,FSTYPE,FSROOT,OPTIONS']
+  register: guest_kernel_table
+  changed_when: false
+
+- name: Validate live mount relationships
+  vars:
+    guest_live_mounts: "{{ (guest_kernel_table.stdout | from_json).filesystems }}"
+  ansible.builtin.include_tasks: live.yaml
+
+- name: Inspect every mount path component without following symlinks
+  vars:
+    components: "{{ guest_disk.mount_path.split('/') }}"
+  ansible.builtin.stat:
+    path: "{{ components[:item] | join('/') }}"
+    get_attributes: false
+    get_checksum: false
+    get_mime: false
+  loop: "{{ range(2, (components | length) + 1) | list }}"
+  register: guest_path_stats
+
+- name: Require safe directories along the mount path
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (item.stat.isdir and not item.stat.islnk)
+      - not item.stat.exists or already_mounted_target or (item.stat.uid == 0 and item.stat.mode is match('^[0-7]*[0145][0145]$'))
+  vars:
+    already_mounted_target: "{{ (guest_active_mounts | length == 1) and item.stat.path == guest_disk.mount_path }}"
+  loop: "{{ guest_path_stats.results }}"
+  loop_control:
+    label: "{{ item.stat.path | default(item.item) }}"
+
+- name: Check for files hidden by mounting
+  ansible.builtin.find:
+    paths: "{{ guest_disk.mount_path }}"
+    file_type: any
+    hidden: true
+  register: guest_target_contents
+  when: guest_active_mounts | length == 0 and guest_path_stats.results[-1].stat.exists
+
+- name: Require an empty unmounted target
+  ansible.builtin.assert:
+    that:
+      - guest_target_contents.skipped_paths | length == 0
+      - guest_target_contents.matched == 0
+  when: guest_target_contents is not skipped
